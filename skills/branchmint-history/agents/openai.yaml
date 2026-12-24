@@ -1,0 +1,5 @@
+interface:
+  display_name: "BranchMint history"
+  short_description: "Show recent check history for one configured branch."
+policy:
+  allow_implicit_invocation: false

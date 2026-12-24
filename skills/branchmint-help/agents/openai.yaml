@@ -1,0 +1,5 @@
+interface:
+  display_name: "BranchMint help"
+  short_description: "List BranchMint commands and how to invoke them."
+policy:
+  allow_implicit_invocation: false
