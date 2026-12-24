@@ -1,0 +1,18 @@
+{
+  "name": "branchmint",
+  "displayName": "BranchMint by CodeSmith",
+  "version": "0.1.0-alpha.4",
+  "description": "Branch-aware dependency reports, explicit approvals, and minimal compatibility repairs on locally authorized repositories.",
+  "author": {
+    "name": "CodeSmith"
+  },
+  "repository": "https://github.com/codesmith-official/branchmint",
+  "keywords": [
+    "dependencies",
+    "security",
+    "git",
+    "mcp",
+    "rust"
+  ],
+  "mcpServers": "./.mcp.json"
+}

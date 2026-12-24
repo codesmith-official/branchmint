@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "branchmint": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/bin/branchmint-macos-arm64",
+      "args": [
+        "host-mcp"
+      ]
+    }
+  }
+}

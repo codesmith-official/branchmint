@@ -1,0 +1,6 @@
+{
+  "platforms": [
+    "macos-arm64"
+  ],
+  "pilot": true
+}
