@@ -8,7 +8,7 @@ BranchMint checks the **exact local Git repository and branch you choose**, expl
 |---|---|---|
 | No mandatory cloud account or source upload | No automatic upgrades, commits, pushes or deployment | Routine scans use 0 BranchMint LLM tokens; hosted chat has its own costs |
 
-> **Alpha 0.1.0-alpha.4.** Intended for trusted test repositories. Packaged Windows x64, Ubuntu Linux x64 and Intel macOS x64 have native CI smoke evidence. Apple Silicon exact Alpha.4 packaging, real host acceptance across platforms, actual provider delivery and signed update distribution remain pending. Not a production certification.
+> **Alpha 0.1.0-alpha.4.** Intended for trusted test repositories. Packaged Windows x64, Ubuntu Linux x64, Intel macOS x64 and Apple Silicon ARM64 have native CI smoke evidence. Real host acceptance across platforms, actual provider delivery and signed update distribution remain pending. Not a production certification.
 
 ## Install in Claude Code
 
@@ -19,7 +19,8 @@ Choose the package matching your computer and use Claude Code's plugin marketpla
 | Windows 64-bit (Intel/AMD) | `/plugin marketplace add codesmith-official/branchmint#pilot/alpha4-windows-x64` |
 | Ubuntu Linux 64-bit (Intel/AMD) | `/plugin marketplace add codesmith-official/branchmint#pilot/alpha4-linux-x64` |
 | Intel Mac | `/plugin marketplace add codesmith-official/branchmint#pilot/alpha4-macos-x64` |
-| Apple Silicon (M-series), Windows/Linux ARM | Exact packaged pilot unavailable; do not install the wrong architecture. |
+| Apple Silicon Mac (M-series) | `/plugin marketplace add codesmith-official/branchmint#pilot/alpha4-macos-arm64` |
+| Windows/Linux ARM | Exact packaged pilot unavailable; do not install the wrong architecture. |
 
 After adding the matching marketplace, type:
 
