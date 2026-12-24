@@ -14,7 +14,7 @@ This is alpha software, not a production or comprehensive security certification
 | Scope, approvals, reports | Native fixture checks workspace isolation, exact branch, pnpm v9 report-only, unknown/incomplete and dirty/stale gates, consent and validation; frontend confirms unknown rows don't inflate update count |
 | Notifications | Synthetic adapters, safe SMTP outcome, timeout/unknown and signed attempt persistence; actual provider acceptance/inbox, approved email template UX and unattended delivery still pending |
 | Background worker | Tested plans, catch-up, dirty/incomplete suppression and worker permission gates; actual OS service acceptance not completed |
-| Privacy and release integrity | Targeted secret/private-data pattern screening and screenshot metadata/visual review; independent full scanner, target-specific dependency attribution, signing and authenticated updates still required |
+| Privacy and release integrity | Targeted secret/private-data pattern screening and screenshot metadata/visual review; independent full scanner, signing and authenticated updates still required; exact locked dependency archive notice inventory reviewed |
 
 ## Exact native binary SHA-256
 
@@ -26,7 +26,7 @@ This is alpha software, not a production or comprehensive security certification
 
 These checksums detect modification compared to the reviewed package, not publisher signature verification. The matching platform marketplace branch includes a SHA256SUMS file and binary checksum. Do not substitute another architecture or older build.
 
-Original code is MIT-licensed. Included notices inventory was reviewed for Windows dependencies; exact Linux/macOS target-specific obligations and release SBOM remain follow-up gates. The license field alone does not constitute full compliance.
+Original code is MIT-licensed. All 268 exact locked public crate archives were independently checksum-verified; 267 provide license/notice texts (484 files before deduplication). The single missing separate text is r-efi on the unsupported UEFI-only target. The conservative all-target supplement includes Windows/Linux/macOS dependencies. npm runtime React/React DOM/Scheduler/Vite notices are present; 38 unavailable optional npm build-target packages are not redistributed in native marketplace packages. External OS libraries are dynamically imported, not bundled. Exact release SBOM, assets/legal review and any future redistribution obligations remain follow-up; this is not a legal certification.
 
 ## Reproduce from source
 
