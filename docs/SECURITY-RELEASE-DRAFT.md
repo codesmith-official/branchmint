@@ -9,6 +9,6 @@ For a potential security vulnerability, **use GitHub's private vulnerability rep
 ## Before public distribution
 
 - Review independent automated credential scanning and the release content; do not infer absence of all secrets from targeted patterns.
-- Reconcile target-specific dependencies, third-party license/copyright texts and any generated asset/font obligations. Original source is MIT; notices are an inventory, not a complete compliance determination.
+- Review the included exact locked Cargo archive license/notice supplement, npm runtime inventory and generated asset provenance. Original source is MIT; notices are an inventory, not a legal certification. Reassess if new dependencies, bundled OS libraries or unsupported targets are distributed.
 - Verify signed artifacts/metadata, key custody, upgrade/rollback/uninstall and supported platform host acceptance.
 - Confirm the private vulnerability reporting mechanism and maintainer access.

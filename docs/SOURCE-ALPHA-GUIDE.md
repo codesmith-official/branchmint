@@ -43,8 +43,8 @@ Development alpha, v0.1.0-alpha.4. The native Rust engine, CLI, local MCP, notif
 Prerequisites: Git, Rust/Cargo and a supported platform linker to build source. Node/npm are required to prepare and validate npm projects, and to run the development reference tests; the native scanner/MCP do not require Node. On Windows the Claude launcher also uses Git Bash. When Claude asks for Local launcher, set the actual Git for Windows bash.exe path (e.g. C:\Program Files\Git\bin\bash.exe), not the WSL bash alias.
 
 ```bash
-git clone https://github.com/codesmith-official/branchmint-public.git
-cd branchmint-public
+git clone https://github.com/codesmith-official/branchmint.git
+cd branchmint
 bash scripts/build-native.sh
 bash scripts/branchmint-native.sh --help
 ```
@@ -156,14 +156,14 @@ The worker makes no package updates. Team notifications can use email, Slack, Te
 After reviewing the source and when repository access is available:
 
 ```text
-/plugin marketplace add codesmith-official/branchmint-public
+/plugin marketplace add codesmith-official/branchmint
 /plugin install branchmint@codesmith
 ```
 
 On a supported modern Claude Code version the combined command is:
 
 ```text
-/plugin install branchmint --marketplace codesmith-official/branchmint-public
+/plugin install branchmint --marketplace codesmith-official/branchmint
 ```
 
 The source marketplace manifest was validated locally. The source plugin launcher needs a verified release binary or approved local Rust build. A public plugin directory submission is intentionally out of scope. A direct repository link can be given to a coding assistant to follow these documented installation steps; the assistant must request local authorization where required.
@@ -237,4 +237,4 @@ The mandatory pre-push check covers clean-tree verification, secret-pattern chec
 
 ## License
 
-Original BranchMint code is MIT-licensed. See [LICENSE](../LICENSE) and [third-party notices](../THIRD-PARTY-NOTICES.md). Target-specific attribution remains a separate release-readiness check.
+Original BranchMint code is MIT-licensed. See [LICENSE](../LICENSE) and [third-party notices](../THIRD-PARTY-NOTICES.md). The notice inventory includes an exact locked archive all-target supplement; it is not a legal certification.

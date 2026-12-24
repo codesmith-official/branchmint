@@ -29,7 +29,7 @@ manifest={
     "version":version,
     "description":"Local, branch-aware npm dependency reports and approval drafts ("+platform+" private pilot).",
     "author":{"name":"CodeSmith"},
-    "repository":{"type":"git","url":"https://github.com/codesmith-official/branchmint-public.git"},
+    "repository":{"type":"git","url":"https://github.com/codesmith-official/branchmint.git"},
     "server":{"type":"binary","entry_point":entry,
               "mcp_config":{"command":"${__dirname}/"+entry,
                             "args":["mcp","--default","--workspace","${user_config.repo_path}","--project","${user_config.project_id}"]}},

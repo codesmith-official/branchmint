@@ -29,7 +29,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/codesmith-official/branchmint-public.git"
+    "url": "https://github.com/codesmith-official/branchmint.git"
   },
   "devDependencies": {
     "@types/node": "24.19.5",

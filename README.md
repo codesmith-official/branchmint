@@ -12,13 +12,13 @@ BranchMint checks the **exact local Git repository and branch you choose**, expl
 
 ## Install in Claude Code
 
-Choose the package matching your computer and use Claude Code's plugin marketplace commands. No separate Rust, Node, terminal extraction or manual MCP configuration is needed for the packaged native scanner. The host must be installed, and your machine needs Git and access to this repository.
+Choose the package matching your computer and use Claude Code's plugin marketplace commands. No separate Rust, Node, terminal extraction or manual MCP configuration is needed for the packaged native scanner. The host must be installed, and your machine needs Git, its system libraries and access to this repository. Windows uses the standard Visual C++ runtime/UCRT; Ubuntu x64 uses glibc and OpenSSL 3 system libraries. See the platform requirements in [installation](docs/PILOT-INSTALL.md).
 
 | Your computer | Marketplace command |
 |---|---|
-| Windows 64-bit (Intel/AMD) | `/plugin marketplace add codesmith-official/branchmint-public#pilot/alpha4-windows-x64` |
-| Ubuntu Linux 64-bit (Intel/AMD) | `/plugin marketplace add codesmith-official/branchmint-public#pilot/alpha4-linux-x64` |
-| Intel Mac | `/plugin marketplace add codesmith-official/branchmint-public#pilot/alpha4-macos-x64` |
+| Windows 64-bit (Intel/AMD) | `/plugin marketplace add codesmith-official/branchmint#pilot/alpha4-windows-x64` |
+| Ubuntu Linux 64-bit (Intel/AMD) | `/plugin marketplace add codesmith-official/branchmint#pilot/alpha4-linux-x64` |
+| Intel Mac | `/plugin marketplace add codesmith-official/branchmint#pilot/alpha4-macos-x64` |
 | Apple Silicon (M-series), Windows/Linux ARM | Exact packaged pilot unavailable; do not install the wrong architecture. |
 
 After adding the matching marketplace, type:
@@ -85,7 +85,7 @@ Natural-language examples: **"BranchMint help"**, **"Fresh scan"**, **"Last repo
 
 Local state, source and history stay on your machine by default. No BranchMint-operated cloud backend, mandatory telemetry, or model API. Optional public npm lookups send authorized package names; authorized prep/downloads and trusted project scripts may use the network; authorized notification providers receive the relevant payload; a hosted AI assistant receives requested scoped tool results/code per its own policies. Credentials belong in your OS credential vault and the local Notifications settings, **not chat or source files**. Project scripts execute in a disposable snapshot, not a hardened security sandbox. Only authorize trusted code and exact recipient destinations.
 
-See [user guide](docs/USER-GUIDE.md), [architecture](docs/ARCHITECTURE.md), and [security guidance](docs/SECURITY-RELEASE-DRAFT.md).
+See [user guide](docs/USER-GUIDE.md), [architecture](docs/ARCHITECTURE.md), and [security policy](SECURITY.md).
 
 ## Screenshots
 
@@ -116,10 +116,10 @@ Actual BranchMint interface captured in demonstration mode or disposable local r
 
 - [Full user guide](docs/USER-GUIDE.md) | [Install, update and uninstall](docs/PILOT-INSTALL.md) | [Host compatibility](docs/DISTRIBUTION.md)
 - [Source build and CLI](docs/SOURCE-ALPHA-GUIDE.md) | [Architecture](docs/ARCHITECTURE.md) | [Verification scope](docs/RELEASE-READINESS.md)
-- For ordinary bugs, open a GitHub issue with platform, version, redacted error and a minimal synthetic reproduction. Never post credentials, private source or sensitive reports. For vulnerabilities, see [security guidance](docs/SECURITY-RELEASE-DRAFT.md) before sharing details.
+- For ordinary bugs, open a GitHub issue with platform, version, redacted error and a minimal synthetic reproduction. Never post credentials, private source or sensitive reports. For vulnerabilities, see [security policy](SECURITY.md) before sharing details.
 - Plugin upgrade notifications and signed release updates are **not implemented**. Upgrade deliberately through the host after reviewing the next verified matching package. Check the displayed version. No automatic executable replacement.
 - Developers: build with Git, Rust/Cargo and platform linker; Node/npm for the React development build and trusted npm project validation. Run `npm ci --ignore-scripts`, `npm run sanity`, `node native/check.mjs --release`. See [source guide](docs/SOURCE-ALPHA-GUIDE.md) for commands and limitations.
 
-Original BranchMint source is licensed under [MIT](LICENSE). See [third-party notices](THIRD-PARTY-NOTICES.md); the inventory is not a complete target-specific compliance certification. Release readiness and platform support are intentionally limited.
+Original BranchMint source is licensed under [MIT](LICENSE). See [third-party notices](THIRD-PARTY-NOTICES.md); the exact all-target Cargo.lock archives were checksum-verified and their license texts included, apart from one unsupported UEFI-only crate; the notice inventory is not a legal certification. Release readiness and platform support are intentionally limited.
 
 Made by **CodeSmith**.

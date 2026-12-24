@@ -6,13 +6,13 @@ Use a current supported Claude Code host on a machine with Git. Select your arch
 
 | Platform | Marketplace add |
 |---|---|
-| Windows x64 | `/plugin marketplace add codesmith-official/branchmint-public#pilot/alpha4-windows-x64` |
-| Ubuntu Linux x64 | `/plugin marketplace add codesmith-official/branchmint-public#pilot/alpha4-linux-x64` |
-| Intel Mac x64 | `/plugin marketplace add codesmith-official/branchmint-public#pilot/alpha4-macos-x64` |
+| Windows x64 | `/plugin marketplace add codesmith-official/branchmint#pilot/alpha4-windows-x64` |
+| Ubuntu Linux x64 | `/plugin marketplace add codesmith-official/branchmint#pilot/alpha4-linux-x64` |
+| Intel Mac x64 | `/plugin marketplace add codesmith-official/branchmint#pilot/alpha4-macos-x64` |
 
-Then type `/plugin install branchmint@codesmith` inside Claude Code and reload if prompted. On supported recent Claude Code releases, the combined command is also available: `/plugin install branchmint --marketplace codesmith-official/branchmint-public#pilot/alpha4-linux-x64` (Linux x64 example). These are native host commands, not a separate terminal configuration process. The host may ask you to approve installation; do not bypass it.
+Then type `/plugin install branchmint@codesmith` inside Claude Code and reload if prompted. On supported recent Claude Code releases, the combined command is also available: `/plugin install branchmint --marketplace codesmith-official/branchmint#pilot/alpha4-linux-x64` (Linux x64 example). These are native host commands, not a separate terminal configuration process. The host may ask you to approve installation; do not bypass it.
 
-Each platform branch contains the native executable, local React portal, manifest and nine skills. No Rust/Cargo or Node runtime needed for ordinary scans. Your own Git/npm project operations still use their tools. These are unsigned alpha packages; see the [verification matrix](RELEASE-READINESS.md) and [host limits](DISTRIBUTION.md). Source-only main has no binary. Apple Silicon, Linux ARM and Windows ARM packages are not available for this candidate.
+Each platform branch contains the native executable, local React portal, manifest and nine skills. No Rust/Cargo or Node runtime needed for ordinary scans. Your own Git/npm project operations still use their tools. Windows x64 imports system DLLs and VCRUNTIME140/UCRT; a clean Windows machine lacking the official Microsoft Visual C++ runtime will need the approved OS prerequisite. Ubuntu x64 imports system OpenSSL 3 (libssl.so.3/libcrypto.so.3), libc/libgcc and ELF loader; highest GLIBC symbol version marker is 2.39, so older distributions may not run this binary. Intel macOS loads normal OS Security/CoreFoundation/iconv/libSystem libraries. These are externally installed OS libraries, not bundled by BranchMint. Do not silently install dependencies. These are unsigned alpha packages; see the [verification matrix](RELEASE-READINESS.md) and [host limits](DISTRIBUTION.md). Source-only main has no binary. Apple Silicon, Linux ARM and Windows ARM packages are not available for this candidate.
 
 Open a trusted repository coding session and ask "Open BranchMint." Use the opened local browser or returned loopback link. Review the exact scope and permissions before any scan. No setup email or package installation occurs implicitly.
 
@@ -35,7 +35,7 @@ For Claude Code, use the normal `/plugin uninstall branchmint@codesmith` or plug
 | Symptom | What to do |
 |---|---|
 | Marketplace inaccessible | Verify repository access and network/Git authentication; the host may be organization managed. Do not expose tokens in source or chat. |
-| Marketplace added but no native MCP | Ensure the platform ref, not source-only main, was selected. Confirm the OS/architecture and installed version; reload per host. A missing binary is not a request to install a compiler. |
+| Marketplace added but no native MCP | Ensure the platform ref, not source-only main, was selected. Confirm required system libraries are present. Confirm the OS/architecture and installed version; reload per host. A missing binary is not a request to install a compiler. |
 | Skill list or picker not visible | Confirm BranchMint is enabled. Reload per host, then type "BranchMint help". Natural language and visible picker entries depend on the host. |
 | Local link inaccessible | Open on the same machine that runs the plugin. Use the browser tab BranchMint opened and keep the token private; phone/LAN access is not implemented. |
 | No project or several branches | Open the trusted repo coding session; review exact project/branch in the portal. No automatic branch checkout. |
