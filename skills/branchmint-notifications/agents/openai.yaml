@@ -1,0 +1,5 @@
+interface:
+  display_name: "BranchMint notifications"
+  short_description: "Open the local UI to review notification settings safely."
+policy:
+  allow_implicit_invocation: false

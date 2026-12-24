@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "branchmint": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/bin/branchmint-windows-x64.exe",
+      "args": [
+        "host-mcp"
+      ]
+    }
+  }
+}
