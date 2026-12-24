@@ -1,0 +1,5 @@
+interface:
+  display_name: "BranchMint report"
+  short_description: "Read the latest saved dependency report without rescanning."
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,5 @@
+interface:
+  display_name: "BranchMint dashboard"
+  short_description: "Open the secure local BranchMint dashboard."
+policy:
+  allow_implicit_invocation: false

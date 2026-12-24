@@ -1,0 +1,28 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "branchmint",
+  "version": "0.1.0-alpha.4",
+  "description": "Local-first branch-aware dependency maintenance, guided setup and human-approved updates.",
+  "author": {
+    "name": "CodeSmith"
+  },
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "BranchMint by CodeSmith",
+        "shortDescription": "Branch-aware updates",
+        "longDescription": "Install BranchMint, open the local dashboard, and review your exact repository and branch. Dependency scans and settings stay on your device.",
+        "developerName": "CodeSmith",
+        "category": "Developer Tools",
+        "capabilities": [
+          "Interactive"
+        ],
+        "defaultPrompt": [
+          "Set up BranchMint for my current repository and open the local dashboard."
+        ],
+        "logo": "./assets/branchmint-logo.svg",
+        "composerIcon": "./assets/branchmint-logo.svg"
+      }
+    }
+  }
+}

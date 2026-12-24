@@ -1,0 +1,5 @@
+interface:
+  display_name: "BranchMint setup"
+  short_description: "Set up an authorized repository and exact branch."
+policy:
+  allow_implicit_invocation: false

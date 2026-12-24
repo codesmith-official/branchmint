@@ -1,0 +1,5 @@
+interface:
+  display_name: "BranchMint plan"
+  short_description: "Draft selected dependency changes for local human review."
+policy:
+  allow_implicit_invocation: false
