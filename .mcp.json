@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "branchmint": {
+      "command": "${user_config.bash_executable}",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/scripts/branchmint-native.sh",
+        "host-mcp"
+      ]
+    }
+  }
+}

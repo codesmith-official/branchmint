@@ -1,0 +1,22 @@
+#!/bin/sh
+# Test the exact checked-out commit, not a different branch or dirty workspace.
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+head_oid="$(git rev-parse HEAD)"
+while read -r local_ref local_oid remote_ref remote_oid; do
+  if [ "$local_oid" != "$head_oid" ]; then
+    echo "[BranchMint] Push must contain the currently checked-out commit only." >&2
+    exit 1
+  fi
+  case "$remote_oid" in
+    *[!0]*)
+      git merge-base --is-ancestor "$remote_oid" "$local_oid" || {
+        echo "[BranchMint] Non-fast-forward or unavailable base; fetch and review first." >&2
+        exit 1
+      }
+      git diff --check "$remote_oid" "$local_oid"
+      ;;
+    *) git diff-tree --root --check -r "$local_oid" ;;
+  esac
+done
+npm run sanity:push

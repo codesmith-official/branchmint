@@ -1,0 +1,5 @@
+interface:
+  display_name: "BranchMint scan"
+  short_description: "Run a fresh dependency check on one configured branch."
+policy:
+  allow_implicit_invocation: false

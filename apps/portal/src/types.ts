@@ -1,0 +1,18 @@
+export type Theme='light'|'dark'|'system';
+export type Recipient={channel:string;destination:string;role:'developer'|'manager';connectionRef?:string};
+export type NotificationSettings={enabled:boolean;recipients:Recipient[];frequency:string;managerDigest:string;events:{updates:boolean;applied:boolean;failures:boolean}};
+export type Project={id:string;name:string;repo:string;defaultBranch:string;branches:string[];publicNpm:boolean;allowedScopes:string[];notifications:{source:string;settings:NotificationSettings};createdAtMs:number;updatedAtMs:number};
+export type Schedule={enabled:boolean;branch:string;intervalHours:number;nextDue:number;lastSuccess?:number;lastStatus:string};
+export type ProjectItem={profile:Project;schedule:Schedule|null};
+export type Row={id:string;category:string;name:string|null;declared:unknown;locked:string|null;latest:string|null;wanted:string|null;recommended:string|null;updateType:string|null;status:string;actionable:boolean;reason:string|null;allowedTargets?:string[]};
+export type Report={scanId:string;stored:{createdAtMs:number;report:{scope:{repo:string;branch:string;commit:string;dirty:boolean};framework:string;ecosystem:string;mode:string;rows:Row[];warnings:string[];summary:{total:number;updates:number;actionable:number;unchecked:number}}};stale:boolean;workingTreeDirty:boolean;complete:boolean;ignored:string[]};
+export type Inspection={repo:string;currentBranch:string|null;selectedBranch:string|null;branches:string[];commit:string|null;framework:string|null;ecosystem:string|null;status:string;publicCandidates?:string[]};
+export type Draft={draftId:string;draft:{inspection:Inspection;input:Project;automaticCheck:boolean;intervalHours:number;replace:boolean}};
+export type Change={id:string;category:string;name:string;from:string;target:string;updateType:string};
+export type Plan={planId:string;plan:{changes:Change[];scope:{repo:string;branch:string;commit:string}}};
+export type Prepared={runId:string;run:{status:string;validation:{state:string;baseline?:{checks?:{name:string;status:string}[]};updated?:{checks?:{name:string;status:string}[]}};changes?:Change[]}};
+export type Defaults={configured:boolean;settings:NotificationSettings;digest:string};
+export const emptyNotifications:NotificationSettings={enabled:false,recipients:[],frequency:'on_change',managerDigest:'none',events:{updates:true,applied:true,failures:false}};
+export const intervals=[1,3,6,12,24,168];
+export const channels=['email','slack','teams','google_chat','discord','telegram','mattermost','rocket_chat','webex','matrix','custom_webhook'];
+export const channelLabel=(v:string)=>({email:'Email',slack:'Slack',teams:'Microsoft Teams',google_chat:'Google Chat',discord:'Discord',telegram:'Telegram',mattermost:'Mattermost',rocket_chat:'Rocket.Chat',webex:'Webex',matrix:'Matrix',custom_webhook:'Custom webhook'}[v]??v);

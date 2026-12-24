@@ -1,0 +1,36 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "forceConsistentCasingInFileNames": true,
+    "types": ["node"]
+  },
+  "include": [
+    "packages/core/src/contracts.mjs",
+    "packages/runner/src/impact.mjs",
+    "packages/core/src/registry-policy.mjs",
+    "packages/core/src/project-registry.mjs",
+    "packages/core/src/notification-settings.mjs",
+    "packages/core/src/notification-preview.mjs",
+    "packages/core/src/notification-outbox.mjs",
+    "packages/core/src/notification-delivery.mjs",
+    "packages/core/src/notification-http.mjs",
+    "packages/core/src/notification-smtp.mjs",
+    "packages/core/src/public-network.mjs",
+    "packages/core/src/windows-connection-vault.mjs",
+    "packages/core/src/auto-delivery.mjs",
+    "packages/core/src/windows-startup.mjs",
+    "packages/core/src/unix-startup.mjs",
+    "packages/core/src/native-connection-vault.mjs",
+    "packages/core/src/local-scheduler.mjs",
+    "packages/core/src/artifact-store.mjs",
+    "types/**/*.mts"
+  ]
+}

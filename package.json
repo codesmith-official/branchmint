@@ -1,0 +1,39 @@
+{
+  "name": "branchmint",
+  "version": "0.1.0-alpha.4",
+  "private": true,
+  "description": "BranchMint by CodeSmith \u2014 branch-aware dependency updates with explicit approvals and compatibility validation (development alpha).",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "branchmint": "./src/cli.mjs"
+  },
+  "scripts": {
+    "test": "node --test",
+    "cli": "node src/cli.mjs",
+    "mcp": "node src/mcp.mjs",
+    "test:integration": "node --test integration/live.mjs",
+    "typecheck": "tsc --project tsconfig.json --noEmit",
+    "sanity": "node scripts/sanity.mjs",
+    "sanity:push": "node scripts/sanity.mjs --push",
+    "hooks:install": "node scripts/install-hooks.mjs",
+    "check": "node --check packages/core/src/index.mjs && node --check packages/runner/src/index.mjs && node --check apps/cli/src/index.mjs && node --check apps/mcp/src/index.mjs",
+    "portal:build": "npm run build --workspace @branchmint-internal/portal",
+    "portal:dev": "npm run dev --workspace @branchmint-internal/portal"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/codesmith-official/branchmint-public.git"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "5.9.3"
+  },
+  "license": "MIT"
+}

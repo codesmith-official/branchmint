@@ -1,0 +1,877 @@
+//! Loopback-only portal. The browser is a local human confirmation surface;
+//! the signed core remains the sole authority for updates and approvals.
+use crate::{
+    Result, approval, compatibility, ignore, notification_settings as notifications, outbox,
+    project, resolution, scheduler, setup,
+    state::{self, Store},
+    transaction,
+};
+use axum::{
+    Json, Router,
+    body::Body,
+    extract::{DefaultBodyLimit, Path as RoutePath, Request, State},
+    http::{HeaderMap, StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+#[derive(Clone)]
+struct Portal {
+    store: Store,
+    token: String,
+    origin: String,
+    host: String,
+    assets: PathBuf,
+}
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Action {
+    Projects,
+    PickRepo,
+    Inspect {
+        repo: PathBuf,
+        branch: Option<String>,
+    },
+    SetupDraft {
+        request: Box<setup::Request>,
+        notification_mode: Option<String>,
+        notification_settings: Option<Box<notifications::Settings>>,
+    },
+    SetupReview {
+        draft_id: String,
+    },
+    SetupConfirm {
+        draft_id: String,
+        confirmation: String,
+    },
+    History {
+        project_id: String,
+        branch: String,
+    },
+    HistoryDetail {
+        project_id: String,
+        branch: String,
+        attempt_id: String,
+    },
+    Report {
+        project_id: String,
+        branch: String,
+    },
+    Scan {
+        project_id: String,
+        branch: String,
+    },
+    Ignore {
+        project_id: String,
+        scan_id: String,
+        row_id: String,
+        days: u8,
+        undo: bool,
+    },
+    Plan {
+        project_id: String,
+        scan_id: String,
+        selections: Vec<approval::Selection>,
+    },
+    Approve {
+        project_id: String,
+        plan_id: String,
+        confirmation: String,
+    },
+    Prepare {
+        project_id: String,
+        plan_id: String,
+        receipt_id: String,
+        confirmation: String,
+    },
+    Apply {
+        project_id: String,
+        run_id: String,
+        worktree: PathBuf,
+        confirmation: String,
+    },
+    RepairContext {
+        project_id: String,
+        run_id: String,
+    },
+    RepairDiff {
+        project_id: String,
+        run_id: String,
+        candidate_id: String,
+    },
+    RepairValidate {
+        project_id: String,
+        run_id: String,
+        candidate_id: String,
+        confirmation: String,
+    },
+    RepairApply {
+        project_id: String,
+        run_id: String,
+        repair_id: String,
+        worktree: PathBuf,
+        confirmation: String,
+    },
+    StartupStatus,
+    StartupConfigure {
+        enabled: bool,
+        expected_name: String,
+        confirmation: String,
+    },
+    GlobalNotifications,
+    SaveGlobalNotifications {
+        settings: notifications::Settings,
+        confirmation: String,
+    },
+    NotificationPreview {
+        project_id: String,
+    },
+    ScheduleStatus {
+        project_id: String,
+    },
+    ConnectionStatus {
+        project_id: String,
+    },
+    ConnectionSave {
+        project_id: String,
+        reference: String,
+        secret: String,
+        confirmation: String,
+    },
+    TestEmail {
+        project_id: String,
+        reference: String,
+        confirmation: String,
+    },
+    AutoDeliveryPreview {
+        project_id: String,
+    },
+    AutoDeliverySave {
+        project_id: String,
+        enabled: bool,
+        project_digest: String,
+        config_digest: String,
+        confirmation: String,
+    },
+}
+fn project_scan(store: &Store, project_id: &str, scan_id: &str) -> Result<approval::StoredScan> {
+    let (binding, profile) = project::get(store, project_id)?;
+    let scan: approval::StoredScan = store.get(state::SCANS, scan_id)?;
+    let report = &scan.report;
+    if report.project.as_ref() != Some(&binding) || report.scope.repo != profile.repo {
+        return Err("Report does not belong to the selected current project".into());
+    }
+    project::verify_binding(
+        store,
+        report.project.as_ref(),
+        &report.scope.repo,
+        &report.scope.branch,
+        &report.registry,
+        &report.allowed_scopes,
+    )?;
+    Ok(scan)
+}
+fn project_plan(store: &Store, project_id: &str, plan_id: &str) -> Result<approval::Plan> {
+    let plan: approval::Plan = store.get(state::PLANS, plan_id)?;
+    project_scan(store, project_id, &plan.scan_id)?;
+    approval::check_fresh(store, &plan)?;
+    Ok(plan)
+}
+fn run_for(store: &Store, project_id: &str, run_id: &str) -> Result<resolution::PreparedRun> {
+    let run: resolution::PreparedRun = store.get(state::RUNS, run_id)?;
+    project_plan(store, project_id, &run.plan_id)?;
+    Ok(run)
+}
+fn candidate_for(store: &Store, project_id: &str, id: &str, expected_run: &str) -> Result<()> {
+    let c: compatibility::Candidate = store.get(state::REPAIR_CANDIDATES, id)?;
+    if c.run_id != expected_run {
+        return Err("Repair candidate belongs to another run".into());
+    }
+    run_for(store, project_id, &c.run_id)?;
+    Ok(())
+}
+fn repair_for(store: &Store, project_id: &str, id: &str, expected_run: &str) -> Result<()> {
+    let r: compatibility::RepairResult = store.get(state::REPAIRS, id)?;
+    if r.run_id != expected_run {
+        return Err("Repair result belongs to another run".into());
+    }
+    candidate_for(store, project_id, &r.candidate_id, expected_run)?;
+    Ok(())
+}
+fn report_view(store: &Store, latest: project::LatestReport) -> Result<Value> {
+    let ignored = ignore::list_at(store, &latest.stored.report, approval::now_ms()?)?;
+    Ok(
+        json!({"scanId":latest.scan_id,"stored":latest.stored,"stale":latest.stale,"workingTreeDirty":latest.working_tree_dirty,"complete":latest.complete,"ignored":ignored}),
+    )
+}
+fn perform(store: &Store, request: Action) -> Result<Value> {
+    match request {
+        Action::Projects => {
+            let mut items = vec![];
+            for (_, profile) in project::list(store)? {
+                let schedule = scheduler::get(store, &profile.id)?.map(|(_, s)| s);
+                items.push(json!({"profile":profile,"schedule":schedule}));
+            }
+            Ok(json!(items))
+        }
+        Action::PickRepo => Ok(json!({"path":crate::portal_picker::pick()?})),
+        Action::Inspect { repo, branch } => Ok(serde_json::to_value(setup::inspect(
+            Some(&repo),
+            None,
+            branch.as_deref(),
+        )?)?),
+        Action::SetupDraft {
+            mut request,
+            notification_mode,
+            notification_settings,
+        } => {
+            if request.notifications.is_some() {
+                return Err("Use the explicit portal notification mode".into());
+            }
+            request.notifications = match (
+                notification_mode.as_deref().unwrap_or("preserve"),
+                notification_settings,
+            ) {
+                ("preserve", None) => None,
+                ("disabled", None) => Some(notifications::ProjectNotifications::default()),
+                ("global-copy", None) => Some(notifications::copy_defaults(store)?),
+                ("custom", Some(settings)) => Some(notifications::ProjectNotifications {
+                    source: "custom".into(),
+                    settings: *settings,
+                    copied_from: None,
+                }),
+                _ => return Err("Choose valid notification settings".into()),
+            };
+            let (draft_id, draft) = setup::draft(store, *request)?;
+            Ok(json!({"draftId":draft_id,"draft":draft}))
+        }
+        Action::SetupReview { draft_id } => {
+            Ok(json!({"draftId":draft_id,"draft":setup::get(store, &draft_id)?}))
+        }
+        Action::SetupConfirm {
+            draft_id,
+            confirmation,
+        } => Ok(serde_json::to_value(setup::confirm(
+            store,
+            &draft_id,
+            &confirmation,
+        )?)?),
+        Action::History { project_id, branch } => Ok(
+            json!({"entries":crate::history::entries(store,&project_id,&branch)?,"retention":200}),
+        ),
+        Action::HistoryDetail {
+            project_id,
+            branch,
+            attempt_id,
+        } => {
+            let (entry, stored) = crate::history::detail(store, &project_id, &branch, &attempt_id)?;
+            Ok(json!({"entry":entry,"stored":stored}))
+        }
+        Action::Report { project_id, branch } => {
+            let latest = project::latest_report(store, &project_id, Some(&branch))?;
+            latest
+                .map(|r| report_view(store, r))
+                .transpose()
+                .map(|v| v.unwrap_or(Value::Null))
+        }
+        Action::Scan { project_id, branch } => {
+            let (binding, profile, selected) = project::select(store, &project_id, Some(&branch))?;
+            if let Ok(scope) = crate::repository::scope(&profile.repo, &selected)
+                && scope.dirty
+                && scope.checked_out.as_deref() == Some(selected.as_str())
+            {
+                let started = approval::now_ms()?;
+                let registry = crate::registry::PublicRegistry::default();
+                let fetch = |name: &str| registry.fetch(name);
+                let lookup = if profile.public_npm {
+                    crate::scan::Lookup::Public {
+                        allowed_scopes: &profile.allowed_scopes,
+                        fetch: &fetch,
+                    }
+                } else {
+                    crate::scan::Lookup::None
+                };
+                let mut report = match crate::scan::scan(&profile.repo, &selected, true, lookup) {
+                    Ok(report) => report,
+                    Err(error) => {
+                        crate::history::record(
+                            store,
+                            &binding,
+                            &profile.repo,
+                            &selected,
+                            crate::history::Attempt {
+                                source: "working-tree",
+                                status: "failed",
+                                started,
+                                finished: approval::now_ms()?,
+                                report: None,
+                                reason: Some("Working-tree inspection failed"),
+                            },
+                        )?;
+                        return Err(error);
+                    }
+                };
+                report.project = Some(binding.clone());
+                report.warnings.push("Working-tree report is read-only. Commit local changes and rescan before approving.".into());
+                let complete = report.summary.unchecked == 0;
+                let (id, stored) = approval::store_report(store, report)?;
+                crate::history::record(
+                    store,
+                    &binding,
+                    &profile.repo,
+                    &selected,
+                    crate::history::Attempt {
+                        source: "working-tree",
+                        status: if complete { "completed" } else { "incomplete" },
+                        started,
+                        finished: approval::now_ms()?,
+                        report: Some((&id, &stored)),
+                        reason: Some("Read-only local working-tree scan"),
+                    },
+                )?;
+                // This report has its own signed artifact but never replaces committed approval cache.
+                return Ok(
+                    json!({"scanId":id,"stored":stored,"stale":false,"workingTreeDirty":true,"complete":complete,"ignored":[]}),
+                );
+            }
+            let (scan_id, _) = project::scan_project(store, &project_id, Some(&branch))?;
+            let latest = project::latest_report(store, &project_id, Some(&branch))?
+                .ok_or("Report cache unavailable")?;
+            if latest.scan_id != scan_id {
+                return Err("Report changed concurrently. Refresh.".into());
+            }
+            // Queue local evidence only. Real delivery is separately authorized.
+            let _queued = outbox::observe_scan(store, &scan_id);
+            report_view(store, latest)
+        }
+        Action::Ignore {
+            project_id,
+            scan_id,
+            row_id,
+            days,
+            undo,
+        } => {
+            project_scan(store, &project_id, &scan_id)?;
+            Ok(json!({"ignored":ignore::change(store,&scan_id,&row_id,days,undo)?}))
+        }
+        Action::Plan {
+            project_id,
+            scan_id,
+            selections,
+        } => {
+            project_scan(store, &project_id, &scan_id)?;
+            let (id, plan) = approval::create_plan(store, &scan_id, &selections)?;
+            Ok(json!({"planId":id,"plan":plan}))
+        }
+        Action::Approve {
+            project_id,
+            plan_id,
+            confirmation,
+        } => {
+            project_plan(store, &project_id, &plan_id)?;
+            let (id, receipt) = approval::approve(store, &plan_id, &confirmation)?;
+            Ok(json!({"receiptId":id,"receipt":receipt}))
+        }
+        Action::Prepare {
+            project_id,
+            plan_id,
+            receipt_id,
+            confirmation,
+        } => {
+            project_plan(store, &project_id, &plan_id)?;
+            let (id, run) =
+                resolution::prepare(store, &plan_id, &receipt_id, true, Some(&confirmation))?;
+            if run.status != "prepared" {
+                let _queued = outbox::record_failure(store, &id);
+            }
+            Ok(json!({"runId":id,"run":run}))
+        }
+        Action::Apply {
+            project_id,
+            run_id,
+            worktree,
+            confirmation,
+        } => {
+            let run = run_for(store, &project_id, &run_id)?;
+            // The portal requires passing validation, never unverified apply.
+            if run.validation.state != "passed" {
+                return Err("Validated preparation required".into());
+            }
+            let result =
+                transaction::apply(store, &run.plan_id, &run_id, &worktree, &confirmation)?;
+            let _queued = outbox::record_applied(store, &run.plan_id, &run_id);
+            Ok(serde_json::to_value(result)?)
+        }
+        Action::RepairContext { project_id, run_id } => {
+            run_for(store, &project_id, &run_id)?;
+            Ok(serde_json::to_value(compatibility::context(
+                store, &run_id,
+            )?)?)
+        }
+        Action::RepairDiff {
+            project_id,
+            run_id,
+            candidate_id,
+        } => {
+            candidate_for(store, &project_id, &candidate_id, &run_id)?;
+            Ok(serde_json::to_value(compatibility::diff(
+                store,
+                &candidate_id,
+            )?)?)
+        }
+        Action::RepairValidate {
+            project_id,
+            run_id,
+            candidate_id,
+            confirmation,
+        } => {
+            candidate_for(store, &project_id, &candidate_id, &run_id)?;
+            let (id, r) = compatibility::validate(store, &candidate_id, &confirmation)?;
+            Ok(json!({"repairId":id,"repair":r}))
+        }
+        Action::RepairApply {
+            project_id,
+            run_id,
+            repair_id,
+            worktree,
+            confirmation,
+        } => {
+            repair_for(store, &project_id, &repair_id, &run_id)?;
+            let result = transaction::apply_repair(store, &repair_id, &worktree, &confirmation)?;
+            let _queued = outbox::record_repair(store, &repair_id);
+            Ok(serde_json::to_value(result)?)
+        }
+        Action::StartupStatus => {
+            let plan = crate::startup::plan(store.root())?;
+            let status = crate::startup::manage(&plan, "status", "")?;
+            Ok(
+                json!({"name":plan.name,"platform":plan.platform,"executable":plan.executable,"stateDir":plan.state_dir,"status":status,"development":cfg!(debug_assertions)}),
+            )
+        }
+        Action::StartupConfigure {
+            enabled,
+            expected_name,
+            confirmation,
+        } => {
+            if cfg!(debug_assertions) {
+                return Err(
+                    "Use an installed optimized BranchMint binary before configuring startup"
+                        .into(),
+                );
+            }
+            let plan = crate::startup::plan(store.root())?;
+            if plan.name != expected_name {
+                return Err("Startup configuration changed; review again".into());
+            }
+            Ok(serde_json::to_value(crate::startup::manage(
+                &plan,
+                if enabled { "enable" } else { "disable" },
+                &confirmation,
+            )?)?)
+        }
+        Action::GlobalNotifications => Ok(serde_json::to_value(notifications::defaults(store)?)?),
+        Action::SaveGlobalNotifications {
+            settings,
+            confirmation,
+        } => Ok(serde_json::to_value(notifications::save_defaults(
+            store,
+            settings,
+            &confirmation,
+        )?)?),
+        Action::NotificationPreview { project_id } => {
+            Ok(serde_json::to_value(outbox::preview(store, &project_id)?)?)
+        }
+        Action::ConnectionStatus { project_id } => {
+            let (_, profile) = project::get(store, &project_id)?;
+            let vault = crate::vault::Vault::new(store, Arc::new(crate::vault::NativeBackend));
+            let items = profile.notifications.settings.recipients.iter().map(|r| {
+                let test = crate::delivery::current_email_test(store, &project_id, r, &vault)?;
+                Ok(json!({"channel":r.channel,"destination":r.destination,"role":r.role,"reference":r.connection_ref,"connected":vault.ready(r),"lastTest":test}))
+            }).collect::<Result<Vec<_>>>()?;
+            Ok(json!(items))
+        }
+        Action::ConnectionSave {
+            project_id,
+            reference,
+            secret,
+            confirmation,
+        } => {
+            let (_, profile) = project::get(store, &project_id)?;
+            let mut matches =
+                profile
+                    .notifications
+                    .settings
+                    .recipients
+                    .iter()
+                    .filter(|recipient| {
+                        recipient.connection_ref.as_deref() == Some(reference.as_str())
+                    });
+            let recipient = matches
+                .next()
+                .ok_or("Connection is not configured for this project")?;
+            if matches.next().is_some() {
+                return Err("Connection reference is ambiguous".into());
+            }
+            let vault = crate::vault::Vault::new(store, Arc::new(crate::vault::NativeBackend));
+            // Never return credentials, provider values, or storage metadata to the browser.
+            vault.save(recipient, &secret, &confirmation)
+                .map_err(|_| "Unable to save connection. Check the local vault, provider fields and confirmation.")?;
+            Ok(json!({"connected":true}))
+        }
+        Action::TestEmail {
+            project_id,
+            reference,
+            confirmation,
+        } => Ok(serde_json::to_value(crate::delivery::test_email(
+            store,
+            &project_id,
+            &reference,
+            &confirmation,
+        )?)?),
+        Action::AutoDeliveryPreview { project_id } => {
+            let (_, profile) = project::get(store, &project_id)?;
+            let vault = crate::vault::Vault::new(store, Arc::new(crate::vault::NativeBackend));
+            let preview = crate::auto_delivery::preview(store, &vault, &project_id)?;
+            let recipients = profile
+                .notifications
+                .settings
+                .recipients
+                .iter()
+                .filter(|r| {
+                    outbox::recipient_key(r)
+                        .is_ok_and(|key| preview.recipients.iter().any(|t| t.recipient_id == key))
+                })
+                .collect::<Vec<_>>();
+            let policy = crate::auto_delivery::get(store, &project_id)?.map(|(_, p)| p);
+            Ok(
+                json!({"projectDigest":preview.project.digest,"configDigest":preview.config_digest,"recipients":recipients,"policy":policy,"events":profile.notifications.settings.events}),
+            )
+        }
+        Action::AutoDeliverySave {
+            project_id,
+            enabled,
+            project_digest,
+            config_digest,
+            confirmation,
+        } => {
+            let vault = crate::vault::Vault::new(store, Arc::new(crate::vault::NativeBackend));
+            Ok(serde_json::to_value(crate::auto_delivery::configure(
+                store,
+                &vault,
+                &project_id,
+                crate::auto_delivery::Configure {
+                    enabled,
+                    confirmation: &confirmation,
+                    expected_project_digest: Some(&project_digest),
+                    expected_config_digest: Some(&config_digest),
+                },
+            )?)?)
+        }
+        Action::ScheduleStatus { project_id } => Ok(serde_json::to_value(
+            scheduler::get(store, &project_id)?.map(|(_, s)| s),
+        )?),
+    }
+}
+fn token_equal(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
+}
+fn allowed_request(p: &Portal, h: &HeaderMap, api: bool) -> bool {
+    if h.get(header::HOST).and_then(|v| v.to_str().ok()) != Some(p.host.as_str()) {
+        return false;
+    }
+    if let Some(origin) = h.get(header::ORIGIN)
+        && origin.to_str().ok() != Some(p.origin.as_str())
+    {
+        return false;
+    }
+    if api {
+        let token = h
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "));
+        if !token.is_some_and(|t| token_equal(t, &p.token)) {
+            return false;
+        }
+        // Browser mutations originate at the exact local origin.
+        if h.get(header::ORIGIN).and_then(|v| v.to_str().ok()) != Some(p.origin.as_str()) {
+            return false;
+        }
+    }
+    true
+}
+fn security_headers(response: &mut Response) {
+    let h = response.headers_mut();
+    for (name, value) in [
+        (
+            "content-security-policy",
+            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        ),
+        ("cache-control", "no-store"),
+        ("x-content-type-options", "nosniff"),
+        ("x-frame-options", "DENY"),
+        ("referrer-policy", "no-referrer"),
+    ] {
+        h.insert(
+            header::HeaderName::from_static(name),
+            header::HeaderValue::from_static(value),
+        );
+    }
+}
+async fn gate(State(p): State<Arc<Portal>>, request: Request, next: Next) -> Response {
+    let api = request.uri().path().starts_with("/api/");
+    if !allowed_request(&p, request.headers(), api) {
+        let mut r = (
+            StatusCode::FORBIDDEN,
+            Json(json!({"error":"Local portal request not authorized"})),
+        )
+            .into_response();
+        security_headers(&mut r);
+        return r;
+    }
+    let mut r = next.run(request).await;
+    security_headers(&mut r);
+    r
+}
+async fn action(State(p): State<Arc<Portal>>, Json(request): Json<Action>) -> Response {
+    let store = p.store.clone();
+    match tokio::task::spawn_blocking(move || perform(&store, request)).await {
+        Ok(Ok(value)) => (StatusCode::OK, Json(json!({"data":value}))).into_response(),
+        Ok(Err(e)) => {
+            let message = e.to_string().chars().take(500).collect::<String>();
+            (StatusCode::BAD_REQUEST, Json(json!({"error":message}))).into_response()
+        }
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error":"Local operation failed"})),
+        )
+            .into_response(),
+    }
+}
+fn asset(p: &Portal, path: &str, mime: &str) -> Response {
+    let target = p.assets.join(path);
+    let result = (|| -> Result<Vec<u8>> {
+        let meta = fs::symlink_metadata(&target)?;
+        if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > 4_194_304 {
+            return Err("Invalid asset".into());
+        }
+        if !dunce::canonicalize(&target)?.starts_with(&p.assets) {
+            return Err("Asset outside build directory".into());
+        }
+        Ok(fs::read(target)?)
+    })();
+    match result {
+        Ok(bytes) => Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, mime)
+            .body(Body::from(bytes))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+async fn index(State(p): State<Arc<Portal>>) -> Response {
+    asset(&p, "index.html", "text/html; charset=utf-8")
+}
+async fn static_asset(
+    State(p): State<Arc<Portal>>,
+    RoutePath(name): RoutePath<String>,
+) -> Response {
+    if name.len() > 180
+        || name.contains("..")
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let mime = if name.ends_with(".js") {
+        "text/javascript; charset=utf-8"
+    } else if name.ends_with(".css") {
+        "text/css; charset=utf-8"
+    } else if name.ends_with(".svg") {
+        "image/svg+xml"
+    } else if name.ends_with(".woff2") {
+        "font/woff2"
+    } else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    asset(&p, &format!("assets/{name}"), mime)
+}
+fn router(p: Arc<Portal>) -> Router {
+    Router::new()
+        .route("/", get(index))
+        .route("/assets/{name}", get(static_asset))
+        .route("/api/action", post(action))
+        .layer(DefaultBodyLimit::max(1_048_576))
+        .layer(middleware::from_fn_with_state(p.clone(), gate))
+        .with_state(p)
+}
+async fn bind_portal(
+    store: Store,
+    assets: &Path,
+) -> Result<(tokio::net::TcpListener, Arc<Portal>)> {
+    let assets = dunce::canonicalize(assets)?;
+    if !assets.join("index.html").is_file() {
+        return Err("Build the React portal first, then supply its dist directory".into());
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let host = listener.local_addr()?.to_string();
+    let origin = format!("http://{host}");
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|_| "Secure random generation failed")?;
+    let token = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    Ok((
+        listener,
+        Arc::new(Portal {
+            store,
+            token,
+            origin,
+            host,
+            assets,
+        }),
+    ))
+}
+
+pub async fn serve(store: Store, assets: &Path) -> Result<()> {
+    let (listener, portal) = bind_portal(store, assets).await?;
+    println!(
+        "Open the local BranchMint portal: {}/#{}",
+        portal.origin, portal.token
+    );
+    axum::serve(listener, router(portal)).await?;
+    Ok(())
+}
+
+/// A host-owned loopback portal. Only the operating system's browser receives
+/// the bearer; the chat receives a plain local address which cannot authorize
+/// an API request by itself. It lives as long as the host's MCP session.
+pub struct ChatPortal {
+    origin: String,
+    token: String,
+}
+
+impl ChatPortal {
+    fn urls(&self, draft: Option<&str>, workspace: Option<&Path>) -> Result<(String, String)> {
+        let mut url = url::Url::parse(&format!("{}/", self.origin))?;
+        if let Some(draft) = draft {
+            url.query_pairs_mut().append_pair("draft", draft);
+        } else if let Some(repo) = workspace {
+            url.query_pairs_mut().append_pair(
+                "repo",
+                repo.to_str().ok_or("Workspace cannot be displayed")?,
+            );
+        }
+        let public = url.to_string();
+        url.set_fragment(Some(&self.token));
+        Ok((public, url.to_string()))
+    }
+    pub fn open(&self, draft: Option<&str>, workspace: Option<&Path>) -> Result<String> {
+        let (public, private) = self.urls(draft, workspace)?;
+        open_browser(&private)?;
+        Ok(public)
+    }
+}
+
+fn open_browser(url: &str) -> Result<()> {
+    use std::process::{Command, Stdio};
+    #[cfg(windows)]
+    let mut command = {
+        use std::os::windows::process::CommandExt;
+        let windows =
+            std::env::var_os("SystemRoot").ok_or("Windows system directory unavailable")?;
+        let mut command =
+            Command::new(PathBuf::from(windows).join("System32").join("rundll32.exe"));
+        command
+            .arg("url.dll,FileProtocolHandler")
+            .creation_flags(0x08000000);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = Command::new("open");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = Command::new("xdg-open");
+    let mut child = command
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "Could not open the local default browser")?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+pub async fn start_chat(store: Store, assets: &Path) -> Result<ChatPortal> {
+    let (listener, portal) = bind_portal(store, assets).await?;
+    let handle = ChatPortal {
+        origin: portal.origin.clone(),
+        token: portal.token.clone(),
+    };
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router(portal)).await;
+    });
+    Ok(handle)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn chat_link_never_contains_the_browser_bearer() {
+        let portal = ChatPortal {
+            origin: "http://127.0.0.1:43123".into(),
+            token: "fixture-secret".into(),
+        };
+        let (public, private) = portal.urls(Some("draft-id"), None).unwrap();
+        assert_eq!(public, "http://127.0.0.1:43123/?draft=draft-id");
+        assert!(!public.contains("fixture-secret"));
+        assert_eq!(private, format!("{public}#fixture-secret"));
+    }
+    #[test]
+    fn loopback_auth_requires_host_exact_origin_and_bearer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::new(&tmp.path().join("state")).unwrap();
+        let p = Portal {
+            store,
+            token: "fixture-token".into(),
+            origin: "http://127.0.0.1:43123".into(),
+            host: "127.0.0.1:43123".into(),
+            assets: tmp.path().into(),
+        };
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::HOST,
+            header::HeaderValue::from_static("127.0.0.1:43123"),
+        );
+        assert!(allowed_request(&p, &h, false));
+        assert!(!allowed_request(&p, &h, true));
+        h.insert(
+            header::AUTHORIZATION,
+            header::HeaderValue::from_static("Bearer fixture-token"),
+        );
+        assert!(!allowed_request(&p, &h, true));
+        h.insert(
+            header::ORIGIN,
+            header::HeaderValue::from_static("http://127.0.0.1:43123"),
+        );
+        assert!(allowed_request(&p, &h, true));
+        h.insert(
+            header::ORIGIN,
+            header::HeaderValue::from_static("http://other.example"),
+        );
+        assert!(!allowed_request(&p, &h, true));
+        assert!(!allowed_request(&p, &h, false));
+    }
+}

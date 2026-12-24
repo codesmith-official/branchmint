@@ -1,0 +1,12 @@
+node_modules/
+.env
+.env.*
+!.env.example
+*.log
+coverage/
+dist/
+.branchmint*
+*.tgz
+*.zip
+.DS_Store
+Thumbs.db
