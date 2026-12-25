@@ -3,7 +3,7 @@
 
 > Safe dependency updates for the branch you're actually working on.
 
-[![Status](https://img.shields.io/badge/status-alpha-orange)](#project-status)
+[![Status](https://img.shields.io/badge/status-private%20alpha-orange)](#project-status)
 [![Engine](https://img.shields.io/badge/engine-Rust-orange)](#architecture)
 [![Ecosystem](https://img.shields.io/badge/ecosystem-npm-CB3837)](#support)
 [![Interface](https://img.shields.io/badge/interface-CLI%20%2B%20MCP-6366f1)](#connect-an-ai-assistant)
@@ -12,7 +12,7 @@ BranchMint is a local-first, branch-aware dependency maintenance tool for develo
 
 ## Project status
 
-Development alpha, v0.1.0-alpha.4. The native Rust engine, CLI, local MCP, notifications and scheduler are implemented, with Windows disposable-project validation. Cross-platform deployment, actual provider delivery, signed release artifacts and production certification remain release gates. Do not install on production repositories or enable notifications until you understand and authorize the scope. The existing JavaScript implementation is retained as a regression reference, not the intended native runtime.
+Private development alpha, v0.1.0-alpha.1. The native Rust engine, CLI, local MCP, notifications and scheduler are implemented, with Windows disposable-project validation. Cross-platform deployment, actual provider delivery, signed release artifacts and production certification remain release gates. Do not install on production repositories or enable notifications until you understand and authorize the scope. The existing JavaScript implementation is retained as a regression reference, not the intended native runtime.
 
 | Feature | Native alpha |
 |---|---|
@@ -27,7 +27,7 @@ Development alpha, v0.1.0-alpha.4. The native Rust engine, CLI, local MCP, notif
 | Claude plugin + GitHub marketplace manifests | Local Claude validation passed |
 | Windows/macOS/Linux startup adapter | Implemented; actual services not activated/tested on every OS |
 | React + Rust portal | Local UI implemented; isolated browser and API verification |
-| Signed production release, other ecosystems and remote authenticated MCP | Not released |
+| Public release, other ecosystems and remote authenticated MCP | Not released |
 
 ## Why BranchMint?
 
@@ -56,7 +56,7 @@ cargo build --release --locked --manifest-path native/Cargo.toml
 .\native\target\release\branchmint-native.exe --help
 ```
 
-The installer never silently downloads a compiler, alters global PATH, enables OS startup or registers recipients. Versioned platform marketplace branches provide the verified native packages; source main does not contain a binary. See [distribution](DISTRIBUTION.md).
+The installer never silently downloads a compiler, alters global PATH, enables OS startup or registers recipients. Release bundles will include platform native binaries with SHA-256 verification; this source alpha has not published those bundles. See [distribution](DISTRIBUTION.md).
 
 ## Open the local React + Rust portal
 
@@ -194,7 +194,7 @@ Ask in English, Gujarati, Roman Gujarati or your usual language, e.g. “aa repo
 | Git | Local repositories, independent of GitHub/Bitbucket/GitLab |
 | npm | Root package.json and npm lockfile v2/v3 |
 | Direct eligible updates | Public dependencies, devDependencies and optionalDependencies with verified registry provenance |
-| Report only | Overrides, peer dependencies, ambiguous or unsupported specs; pnpm v9 supported committed lockfile reports only |
+| Report only | Overrides, peer dependencies, ambiguous or unsupported specs |
 | Not writable yet | Private registries, workspace/monorepo and other package managers |
 | Operating systems | Windows native fixtures verified; macOS/Linux CI and user startup adapters included, real OS-service testing pending |
 | Advisories | Package vulnerability feed not implemented; engine dependencies audited separately |
@@ -219,7 +219,7 @@ AI host / local CLI / React portal
 ## Security and privacy
 
 - Use trusted repositories. An explicit local approval is required to run project scripts, update files or send team notifications.
-- No package names are sent without explicit lookup permission. npm verified-public provenance and eligible name scope are checked; pnpm v9 integrity-only origin may remain unknown and requires explicit name authorization for report-only lookups.
+- No package names are sent to the public registry without lookup permission and verified public lockfile provenance; custom/private/mixed/unverified origins are withheld.
 - No source code is sent by the deterministic scan engine to an LLM or registry. A host may receive only requested scoped tool results; review its own privacy policies.
 - No credentials in config, reports, Git or logs. Credential use must match the exact recipient and connection generation.
 - No automatic branch switching, commits, pushes, deployments or upgrades. Incomplete scans never imply that all packages are current.
@@ -237,4 +237,4 @@ The mandatory pre-push check covers clean-tree verification, secret-pattern chec
 
 ## License
 
-Original BranchMint code is MIT-licensed. See [LICENSE](../LICENSE) and [third-party notices](../THIRD-PARTY-NOTICES.md). The notice inventory includes an exact locked archive all-target supplement; it is not a legal certification.
+Private development repository. The owner has not chosen a public license or authorized public distribution yet.

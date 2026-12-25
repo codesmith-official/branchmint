@@ -1,5 +1,5 @@
 use crate::{
-    Result, npm, pnpm,
+    Result, alternative_node, composer, npm, pnpm,
     repository::{self, Scope},
 };
 use serde::{Deserialize, Serialize};
@@ -65,10 +65,12 @@ struct Context {
     m: Value,
     l: Value,
     pnpm: Option<pnpm::Lock>,
+    alternate: Option<alternative_node::Lock>,
     ecosystem: String,
     warnings: Vec<String>,
     workspaces: bool,
     custom_config: bool,
+    nested_lookup_blocked: bool,
     extra_lock: bool,
     pub_tree: bool,
     lock_match: bool,
@@ -79,16 +81,97 @@ struct Context {
 }
 impl Context {
     fn load(scope: &Scope, working: bool) -> Result<Self> {
-        let raw = repository::snapshot_file(scope, "package.json", working)?
-            .ok_or("No root package.json on selected snapshot")?;
-        let lock_raw = repository::snapshot_file(scope, "package-lock.json", working)?;
-        let shrinkwrap = repository::snapshot_has(scope, "npm-shrinkwrap.json", working)?;
-        let pnpm_raw = repository::snapshot_file(scope, "pnpm-lock.yaml", working)?;
+        Self::load_with(
+            scope,
+            working,
+            &mut |name| repository::snapshot_file(scope, name, working),
+            &|name| repository::snapshot_has(scope, name, working),
+            false,
+            false,
+        )
+    }
+    fn load_nested(
+        scope: &Scope,
+        working: bool,
+        tree: &repository::ManifestTree,
+        root: &str,
+        remaining: &mut usize,
+    ) -> Result<Self> {
+        // Parent workspaces may share a lock/importer; do not assume an
+        // independent nested dependency can be resolved there.
+        let mut ancestor_workspace =
+            tree.ancestor_has(scope, root, "pnpm-workspace.yaml", working)?;
+        let mut prefix = String::new();
+        let segments: Vec<_> = root.split('/').collect();
+        for ancestor in std::iter::once(".".to_owned()).chain(
+            segments
+                .iter()
+                .take(segments.len().saturating_sub(1))
+                .map(|part| {
+                    if !prefix.is_empty() {
+                        prefix.push('/');
+                    }
+                    prefix.push_str(part);
+                    prefix.clone()
+                }),
+        ) {
+            match tree.read(
+                scope,
+                &repository::manifest_path(&ancestor, "package.json"),
+                working,
+                remaining,
+            ) {
+                Ok(Some(raw)) => match object(&raw) {
+                    Ok(m) => ancestor_workspace |= truthy(m.get("workspaces")),
+                    Err(_) => ancestor_workspace = true,
+                },
+                Ok(None) => (),
+                Err(_) => ancestor_workspace = true,
+            }
+        }
+        Self::load_with(
+            scope,
+            working,
+            &mut |name| {
+                tree.read(
+                    scope,
+                    &repository::manifest_path(root, name),
+                    working,
+                    remaining,
+                )
+            },
+            &|name| {
+                if [".npmrc", ".yarnrc", ".yarnrc.yml", "bunfig.toml"].contains(&name) {
+                    tree.ancestor_has(scope, root, name, working)
+                } else {
+                    tree.has(scope, &repository::manifest_path(root, name), working)
+                }
+            },
+            true,
+            ancestor_workspace,
+        )
+    }
+    fn load_with(
+        scope: &Scope,
+        working: bool,
+        read: &mut dyn FnMut(&str) -> Result<Option<Vec<u8>>>,
+        has: &dyn Fn(&str) -> Result<bool>,
+        nested: bool,
+        ancestor_workspace: bool,
+    ) -> Result<Self> {
+        let raw = read("package.json")?.ok_or("No Node package.json on selected snapshot")?;
+        let lock_raw = read("package-lock.json")?;
+        let shrinkwrap = has("npm-shrinkwrap.json")?;
+        let pnpm_raw = read("pnpm-lock.yaml")?;
         let pnpm = pnpm_raw.is_some();
-        let yarn = repository::snapshot_has(scope, "yarn.lock", working)?;
-        let bun = repository::snapshot_has(scope, "bun.lock", working)?
-            || repository::snapshot_has(scope, "bun.lockb", working)?;
-        let custom_config = repository::snapshot_has(scope, ".npmrc", working)?;
+        let yarn_raw = read("yarn.lock")?;
+        let yarn = yarn_raw.is_some();
+        let bun_raw = read("bun.lock")?;
+        let bun_binary = has("bun.lockb")?;
+        let bun = bun_raw.is_some() || bun_binary;
+        let custom_config = has(".npmrc")?
+            || (yarn && (has(".yarnrc")? || has(".yarnrc.yml")?))
+            || (bun && has("bunfig.toml")?);
         let m = object(&raw)?;
         let l = lock_raw
             .as_ref()
@@ -135,28 +218,65 @@ impl Context {
         } else {
             None
         };
-        if !has_lock && pnpm_lock.is_none() {
-            warnings
-                .push("No committed npm lockfile; resolved versions cannot be inferred.".into());
+        let alternate = if m
+            .get("packageManager")
+            .and_then(Value::as_str)
+            .is_none_or(|s| s.split_once('@').is_some_and(|(name, _)| name == ecosystem))
+            && !has_lock
+            && !shrinkwrap
+            && !pnpm
+            && !(yarn && bun)
+            && !bun_binary
+        {
+            let parsed = if yarn {
+                yarn_raw.as_deref().map(alternative_node::Lock::yarn)
+            } else {
+                bun_raw.as_deref().map(alternative_node::Lock::bun)
+            };
+            parsed.and_then(|r| match r {
+                Ok(lock) => Some(lock),
+                Err(_) => {
+                    warnings.push(
+                        "Invalid or unsupported Yarn/Bun lock; resolved versions unavailable."
+                            .into(),
+                    );
+                    None
+                }
+            })
+        } else {
+            None
+        };
+        if !has_lock && pnpm_lock.is_none() && alternate.is_none() {
+            warnings.push(
+                "No supported package-manager lockfile; resolved versions cannot be inferred."
+                    .into(),
+            );
         }
         if has_lock && !lock_version {
             warnings.push("Only npm lockfile v2/v3 supported for preparing changes.".into());
         }
         if workspaces {
-            warnings
-                .push("Monorepo/workspaces: root scan only; preparing upgrades disabled.".into());
+            warnings.push(
+                "Workspace lock/importer resolution is limited; preparing upgrades disabled."
+                    .into(),
+            );
         }
         if custom_config {
-            warnings.push("Project .npmrc detected; public network lookup and prepare are disabled to protect registry configuration.".into());
+            warnings.push("Project package-manager configuration detected; public network lookup and prepare are disabled to protect registry configuration.".into());
         }
-        if pnpm_lock.is_some() {
+        if alternate.is_some() {
+            warnings.push(
+                "Yarn/Bun updates are report-only; package manager commands are not executed."
+                    .into(),
+            );
+        } else if pnpm_lock.is_some() {
             warnings.push("pnpm v9: resolved versions and public update comparison supported; applying upgrades remains disabled.".into());
         } else if ecosystem != "npm" {
             warnings.push(format!(
                 "Detected {ecosystem}; this alpha only prepares npm lockfile v2/v3 updates."
             ));
         }
-        if extra_lock {
+        if extra_lock && alternate.is_none() && pnpm_lock.is_none() {
             warnings.push(
                 "Conflicting/unsupported package manager lock detected; prepare disabled.".into(),
             );
@@ -166,7 +286,7 @@ impl Context {
         }
         if working {
             warnings.push(
-                "Working-tree scan: read-only, no approval/prepare until changes are committed."
+                "Working-tree scan is read-only. Resolve local changes yourself and recheck a clean checkout before approval."
                     .into(),
             );
         }
@@ -187,22 +307,44 @@ impl Context {
                 })
             });
         let lock_match = locked_match(&m, &l);
+        let locks = [has_lock, shrinkwrap, pnpm, yarn, bun]
+            .into_iter()
+            .filter(|x| *x)
+            .count();
+        let nested_lookup_blocked = nested
+            && (ancestor_workspace
+                || workspaces
+                || locks != 1
+                || !(ecosystem == "npm" && lock_version && lock_match
+                    || ecosystem == "pnpm" && pnpm_lock.is_some()
+                    || alternate.is_some()));
+        if nested_lookup_blocked {
+            warnings.push("Nested Node scope has a workspace, unsupported or conflicting lock, or unresolved root declarations; public metadata lookup was withheld.".into());
+        }
         let digests = Digests {
             manifest: hash(&raw),
-            lock: lock_raw.as_ref().or(pnpm_raw.as_ref()).map(|r| hash(r)),
+            lock: lock_raw
+                .as_ref()
+                .or(pnpm_raw.as_ref())
+                .or(yarn_raw.as_ref())
+                .or(bun_raw.as_ref())
+                .map(|r| hash(r)),
         };
         let evidence = pnpm_lock
             .as_ref()
             .map(|p| p.evidence.clone())
+            .or_else(|| alternate.as_ref().map(|p| p.evidence.clone()))
             .unwrap_or_else(|| npm::index(&l));
         Ok(Self {
             m,
             l,
             pnpm: pnpm_lock,
+            alternate,
             ecosystem,
             warnings,
             workspaces,
             custom_config,
+            nested_lookup_blocked,
             extra_lock,
             pub_tree,
             lock_match,
@@ -285,7 +427,11 @@ fn row(
         Some(v) if v.len() == 1 => Some(v[0].clone()),
         Some(_) => None,
         None => name.as_deref().and_then(|n| {
-            if let Some(p) = &ctx.pnpm {
+            if let Some(p) = &ctx.alternate {
+                p.direct(category, n, &declared).map(|e| e.version)
+            } else if matches!(ctx.ecosystem.as_str(), "yarn" | "bun") {
+                None
+            } else if let Some(p) = &ctx.pnpm {
                 p.direct(category, n, &declared)
             } else {
                 npm::locked(&ctx.l, n)
@@ -402,6 +548,7 @@ pub struct LookupFailure {
     pub reason: &'static str,
 }
 pub type LookupResult = std::result::Result<Metadata, LookupFailure>;
+#[derive(Clone, Copy)]
 pub enum Lookup<'a> {
     None,
     Offline(&'a Catalog),
@@ -418,7 +565,44 @@ impl Lookup<'_> {
             Self::Public { .. } => "public-npm",
         }
     }
+    fn fetch_alternate(&self, ctx: &Context, n: &str) -> LookupResult {
+        let failure = |code, reason| Err(LookupFailure { code, reason });
+        if ctx.alternate.is_none()
+            || ctx.custom_config
+            || ctx.workspaces
+            || ctx.nested_lookup_blocked
+            || !matches!(
+                ctx.provenance(n).as_str(),
+                "public_npm" | "implicit_yarn" | "implicit_bun"
+            )
+        {
+            return failure(
+                "registry_provenance",
+                "Public lookup withheld: workspace or package origin is ambiguous.",
+            );
+        }
+        match self {
+            Self::Public {
+                allowed_scopes,
+                fetch,
+            } if allowed_scopes.iter().any(|entry| entry == n) => fetch(n),
+            Self::Offline(c) => c.get(n).cloned().ok_or(LookupFailure {
+                code: "metadata_failed",
+                reason: "Fixture metadata unavailable.",
+            }),
+            _ => failure(
+                "registry_not_authorized",
+                "Explicitly authorize this exact Yarn/Bun package name before public lookup.",
+            ),
+        }
+    }
     fn fetch(&self, ctx: &Context, n: &str) -> LookupResult {
+        if ctx.nested_lookup_blocked {
+            return Err(LookupFailure {
+                code: "registry_provenance",
+                reason: "Nested workspace or lock provenance is ambiguous; no public lookup.",
+            });
+        }
         match self {
             Self::None => Err(LookupFailure {
                 code: "registry_not_authorized",
@@ -641,7 +825,11 @@ fn enrich(
         }
     }
     row.actionable = !allowed.is_empty() && blocked.is_none();
-    row.allowed_targets = Some(allowed);
+    row.allowed_targets = if c.alternate.is_some() {
+        None
+    } else {
+        Some(allowed)
+    };
     if blocked.is_none() && !complete {
         set_reason(
             &mut row,
@@ -679,33 +867,72 @@ pub struct Report {
     pub warnings: Vec<String>,
     pub rows: Vec<Row>,
     pub summary: Counts,
+    #[serde(default = "root_node_default", skip_serializing_if = "omit_root_node")]
+    pub root_node: bool,
+    #[serde(default, skip_serializing_if = "omit_false")]
+    pub root_coverage_incomplete: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub composer_reports: Vec<composer::Report>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nuget_reports: Vec<composer::Report>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nested_npm_reports: Vec<NestedNpmReport>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub coverage_warnings: Vec<String>,
 }
-pub fn scan(repo: &Path, branch: &str, working: bool, lookup: Lookup<'_>) -> Result<Report> {
-    let scope = repository::scope(repo, branch)?;
-    let ctx = Context::load(&scope, working)?;
-    let rows = rows(&ctx)?;
-    let names: BTreeSet<_> = rows
-        .iter()
-        .filter(|r| {
-            r.locked.is_some()
-                && (r.declared.as_str().and_then(npm::range).is_some()
-                    || (ctx.pnpm.is_some() && r.declared.as_str() == Some("latest")))
-        })
-        .filter_map(|r| r.name.as_ref().filter(|n| npm::package_name(n)))
-        .cloned()
-        .collect();
-    let cache = names
-        .into_iter()
-        .map(|n| {
-            let m = lookup.fetch(&ctx, &n);
-            (n, m)
-        })
-        .collect();
-    let rows: Vec<_> = rows
-        .into_iter()
-        .map(|r| enrich(r, &ctx, working, &cache))
-        .collect();
-    let summary = Counts {
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NestedNpmReport {
+    pub root: String,
+    pub framework: String,
+    pub ecosystem: String,
+    pub source_digests: Option<Digests>,
+    pub warnings: Vec<String>,
+    pub rows: Vec<Row>,
+    pub summary: Counts,
+    pub complete: bool,
+}
+fn root_node_default() -> bool {
+    true
+}
+fn omit_false(value: &bool) -> bool {
+    !*value
+}
+fn omit_root_node(value: &bool) -> bool {
+    *value
+}
+
+impl Report {
+    pub fn root_complete(&self) -> bool {
+        self.root_node && !self.root_coverage_incomplete && self.summary.unchecked == 0
+    }
+    pub fn complete(&self) -> bool {
+        (!self.root_node || self.root_complete())
+            && self.nested_npm_reports.iter().all(|g| g.complete)
+            && self.composer_reports.iter().all(|g| g.complete)
+            && self.nuget_reports.iter().all(|g| g.complete)
+            && self.coverage_warnings.is_empty()
+    }
+    pub fn aggregate_counts(&self) -> Counts {
+        let mut summary = self.summary.clone();
+        for counts in self
+            .nested_npm_reports
+            .iter()
+            .map(|g| &g.summary)
+            .chain(self.composer_reports.iter().map(|g| &g.summary))
+            .chain(self.nuget_reports.iter().map(|g| &g.summary))
+        {
+            summary.total += counts.total;
+            summary.updates += counts.updates;
+            summary.unchecked += counts.unchecked;
+            // Only root npm is eligible for the existing approval pipeline.
+        }
+        summary
+    }
+}
+fn summarize_rows(rows: &[Row]) -> Counts {
+    Counts {
         total: rows.len(),
         updates: rows
             .iter()
@@ -721,27 +948,382 @@ pub fn scan(repo: &Path, branch: &str, working: bool, lookup: Lookup<'_>) -> Res
                 )
             })
             .count(),
+    }
+}
+fn scan_context(
+    ctx: &Context,
+    working: bool,
+    lookup: &Lookup<'_>,
+    max_rows: usize,
+    alternate_lookup: &Lookup<'_>,
+) -> Result<Vec<Row>> {
+    let rows = rows(ctx)?;
+    if rows.len() > max_rows {
+        return Err("Aggregate nested Node row limit exceeded".into());
+    }
+    let names: BTreeSet<_> = rows
+        .iter()
+        .filter(|r| {
+            r.locked.is_some()
+                && (r.declared.as_str().and_then(npm::range).is_some()
+                    || (ctx.pnpm.is_some() && r.declared.as_str() == Some("latest")))
+        })
+        .filter_map(|r| r.name.as_ref().filter(|n| npm::package_name(n)))
+        .cloned()
+        .collect();
+    let cache = names
+        .into_iter()
+        .map(|n| {
+            let m = if matches!(ctx.ecosystem.as_str(), "yarn" | "bun") {
+                alternate_lookup.fetch_alternate(ctx, &n)
+            } else {
+                lookup.fetch(ctx, &n)
+            };
+            (n, m)
+        })
+        .collect();
+    Ok(rows
+        .into_iter()
+        .map(|r| enrich(r, ctx, working, &cache))
+        .collect())
+}
+fn sanitize_report_only_row(row: &mut Row) {
+    // Preserve good local names and stable IDs; never echo malformed URL-like
+    // names/specs or unbounded override paths in new report-only groups.
+    let unsafe_name = row.name.as_deref().is_some_and(|n| !npm::package_name(n));
+    if unsafe_name
+        || row.id.len() > 512
+        || row.id.contains("://")
+        || row.id.chars().any(char::is_control)
+    {
+        row.id = format!("read-only:{}", hash(row.id.as_bytes()));
+    }
+    if unsafe_name {
+        row.name = None;
+    }
+    if row
+        .declared
+        .as_str()
+        .is_none_or(|v| v.len() > 512 || v.contains("://") || v.chars().any(char::is_control))
+    {
+        row.declared = Value::Null;
+    }
+    if row.override_path.as_ref().is_some_and(|p| {
+        p.iter()
+            .any(|s| s.len() > 160 || s.contains("://") || s.chars().any(char::is_control))
+    }) {
+        row.override_path = None;
+    }
+    if let Some(v) = &mut row.observed_versions {
+        v.truncate(32);
+    }
+    row.actionable = false;
+    row.allowed_targets = None;
+}
+fn scan_nested(
+    scope: &Scope,
+    working: bool,
+    tree: &repository::ManifestTree,
+    lookup: &Lookup<'_>,
+    yarn_lookup: &Lookup<'_>,
+    bun_lookup: &Lookup<'_>,
+) -> Vec<NestedNpmReport> {
+    let mut remaining_bytes = repository::MANIFEST_SCAN_BYTES;
+    let mut remaining_rows = 1000;
+    let mut reports = vec![];
+    for root in tree.npm_roots.iter().filter(|r| r.as_str() != ".") {
+        let mut digest = None;
+        let result = (|| -> Result<NestedNpmReport> {
+            let ctx = Context::load_nested(scope, working, tree, root, &mut remaining_bytes)?;
+            digest = Some(ctx.digests.clone());
+            let alternate_lookup = if ctx.ecosystem == "bun" {
+                bun_lookup
+            } else {
+                yarn_lookup
+            };
+            let mut rows = scan_context(&ctx, working, lookup, remaining_rows, alternate_lookup)?;
+            remaining_rows -= rows.len();
+            for row in &mut rows {
+                sanitize_report_only_row(row);
+                row.id = format!("nested-node:{root}:{}", row.id);
+                if row.status == "update_available" {
+                    set_reason(
+                        row,
+                        "nested_report_only",
+                        "Nested Node dependency: report-only; root npm changes cannot affect this project.",
+                    );
+                }
+            }
+            let summary = summarize_rows(&rows);
+            let framework = ctx.framework().to_owned();
+            let mut warnings = ctx.warnings;
+            warnings.push("Nested Node manifest: report-only. Shared workspace lock/importer resolution is not supported.".into());
+            if summary.unchecked > 0 {
+                warnings.push(
+                    "Nested Node check is incomplete; unchecked packages are not assumed current."
+                        .into(),
+                );
+            }
+            let complete = summary.unchecked == 0
+                && !ctx.nested_lookup_blocked
+                && !(matches!(ctx.ecosystem.as_str(), "yarn" | "bun") && ctx.custom_config);
+            Ok(NestedNpmReport {
+                root: root.clone(),
+                framework,
+                ecosystem: ctx.ecosystem,
+                source_digests: Some(ctx.digests),
+                warnings,
+                rows,
+                complete,
+                summary,
+            })
+        })();
+        reports.push(result.unwrap_or_else(|_|{
+            // Preserve an actual manifest digest even when parsing failed.
+            let fallback=tree.read(scope,&repository::manifest_path(root,"package.json"),working,&mut remaining_bytes)
+                .ok().flatten().map(|b|Digests{manifest:hash(&b),lock:None});
+            NestedNpmReport{root:root.clone(),framework:"Node.js".into(),ecosystem:"unknown".into(),source_digests:digest.or(fallback),
+                warnings:vec!["Nested Node snapshot is missing, malformed, unsafe or exceeds scan limits; check unavailable.".into()],
+                rows:vec![],summary:summarize_rows(&[]),complete:false}
+        }));
+    }
+    reports
+}
+pub fn scan(repo: &Path, branch: &str, working: bool, lookup: Lookup<'_>) -> Result<Report> {
+    scan_mixed(
+        repo,
+        branch,
+        working,
+        lookup,
+        composer::Lookup::None,
+        Lookup::None,
+    )
+}
+/// Explicitly independent lookup permissions for root Node, Composer, and
+/// nested Node. Never pass root permission to a new ecosystem implicitly.
+pub fn scan_mixed(
+    repo: &Path,
+    branch: &str,
+    working: bool,
+    lookup: Lookup<'_>,
+    composer_lookup: composer::Lookup<'_>,
+    nested_lookup: Lookup<'_>,
+) -> Result<Report> {
+    scan_mixed_with_alternate(
+        repo,
+        branch,
+        working,
+        lookup,
+        composer_lookup,
+        nested_lookup,
+        Lookup::None,
+    )
+}
+/// Independently opted-in Yarn/Bun names. Existing npm permission never applies.
+pub fn scan_mixed_with_alternate(
+    repo: &Path,
+    branch: &str,
+    working: bool,
+    lookup: Lookup<'_>,
+    composer_lookup: composer::Lookup<'_>,
+    nested_lookup: Lookup<'_>,
+    alternate_lookup: Lookup<'_>,
+) -> Result<Report> {
+    scan_with_lookups(
+        repo,
+        branch,
+        working,
+        ScanLookups {
+            root: lookup,
+            composer: composer_lookup,
+            nested: nested_lookup,
+            yarn: alternate_lookup,
+            bun: alternate_lookup,
+            nuget: crate::nuget::Lookup::None,
+        },
+    )
+}
+pub fn scan_mixed_nuget(
+    repo: &Path,
+    branch: &str,
+    working: bool,
+    lookup: Lookup<'_>,
+    composer_lookup: composer::Lookup<'_>,
+    nested_lookup: Lookup<'_>,
+    nuget_lookup: crate::nuget::Lookup<'_>,
+) -> Result<Report> {
+    scan_with_lookups(
+        repo,
+        branch,
+        working,
+        ScanLookups {
+            root: lookup,
+            composer: composer_lookup,
+            nested: nested_lookup,
+            yarn: Lookup::None,
+            bun: Lookup::None,
+            nuget: nuget_lookup,
+        },
+    )
+}
+/// Production callers supply one independent lookup permission per adapter.
+pub struct ScanLookups<'a> {
+    pub root: Lookup<'a>,
+    pub composer: composer::Lookup<'a>,
+    pub nested: Lookup<'a>,
+    pub yarn: Lookup<'a>,
+    pub bun: Lookup<'a>,
+    pub nuget: crate::nuget::Lookup<'a>,
+}
+pub fn scan_with_lookups(
+    repo: &Path,
+    branch: &str,
+    working: bool,
+    lookups: ScanLookups<'_>,
+) -> Result<Report> {
+    let ScanLookups {
+        root: lookup,
+        composer: composer_lookup,
+        nested: nested_lookup,
+        yarn: yarn_lookup,
+        bun: bun_lookup,
+        nuget: nuget_lookup,
+    } = lookups;
+    let scope = repository::scope(repo, branch)?;
+    let tree = repository::ManifestTree::discover(&scope, working)?;
+    let mut coverage_warnings = tree.warnings.clone();
+    let root_manifest = repository::snapshot_has(&scope, "package.json", working)?;
+    let root_result = if root_manifest {
+        Some(Context::load(&scope, working).and_then(|ctx| {
+            let alternate_lookup = if ctx.ecosystem == "bun" {
+                &bun_lookup
+            } else {
+                &yarn_lookup
+            };
+            scan_context(&ctx, working, &lookup, 1000, alternate_lookup).map(|rows| (ctx, rows))
+        }))
+    } else {
+        None
     };
-    let framework = ctx.framework().to_owned();
-    let mut warnings = ctx.warnings;
+    let composer_reports =
+        composer::scan_with_tree(&scope, working, composer_lookup, &tree)?.reports;
+    let nuget_reports = crate::nuget::scan_with_tree(&scope, working, nuget_lookup, &tree);
+    let nested_npm_reports = scan_nested(
+        &scope,
+        working,
+        &tree,
+        &nested_lookup,
+        &yarn_lookup,
+        &bun_lookup,
+    );
+    let root_coverage_incomplete = root_result
+        .as_ref()
+        .and_then(|r| r.as_ref().ok())
+        .is_some_and(|(ctx, _)| {
+            matches!(ctx.ecosystem.as_str(), "yarn" | "bun")
+                && (ctx.alternate.is_none() || ctx.custom_config || ctx.workspaces)
+        });
+    let (root_node, framework, ecosystem, source_digests, mut warnings, mut rows) =
+        match root_result {
+            Some(Ok((ctx, rows))) => (
+                true,
+                ctx.framework().to_owned(),
+                ctx.ecosystem,
+                ctx.digests,
+                ctx.warnings,
+                rows,
+            ),
+            bad => {
+                if composer_reports.is_empty()
+                    && nested_npm_reports.is_empty()
+                    && nuget_reports.is_empty()
+                {
+                    return Err(match bad {
+                        Some(Err(e)) => e,
+                        _ => "No supported Node, Composer or NuGet manifest on selected snapshot"
+                            .into(),
+                    });
+                }
+                if matches!(bad, Some(Err(_))) {
+                    coverage_warnings.push("Root Node manifest or lock could not be checked; other ecosystem groups are still available.".into());
+                }
+                let composer = composer_reports
+                    .iter()
+                    .find_map(|g| g.source_digests.clone().map(|d| (g.framework.clone(), d)));
+                let nested = nested_npm_reports
+                    .iter()
+                    .find_map(|g| g.source_digests.clone().map(|d| (g.framework.clone(), d)));
+                let nuget = nuget_reports
+                    .iter()
+                    .find_map(|g| g.source_digests.clone().map(|d| (g.framework.clone(), d)));
+                let (framework, digest) = composer
+                    .or(nested)
+                    .or(nuget)
+                    .ok_or("No safely readable supported manifest in selected snapshot")?;
+                let ecosystem = if [
+                    !composer_reports.is_empty(),
+                    !nested_npm_reports.is_empty(),
+                    !nuget_reports.is_empty(),
+                ]
+                .into_iter()
+                .filter(|x| *x)
+                .count()
+                    > 1
+                {
+                    "mixed"
+                } else if !composer_reports.is_empty() {
+                    "composer"
+                } else if !nested_npm_reports.is_empty() {
+                    "nested-node"
+                } else {
+                    "nuget"
+                };
+                (false,framework,ecosystem.into(),digest,vec!["No usable root Node report; ecosystem groups below are separately reported and read-only.".into()],vec![])
+            }
+        };
+    if matches!(ecosystem.as_str(), "yarn" | "bun") {
+        for row in &mut rows {
+            sanitize_report_only_row(row);
+        }
+    }
+    let root_lookup = match ecosystem.as_str() {
+        "yarn" => &yarn_lookup,
+        "bun" => &bun_lookup,
+        _ => &lookup,
+    };
+    let summary = summarize_rows(&rows);
+    if root_coverage_incomplete {
+        warnings.push("Root alternate manager lock/configuration is unsupported or ambiguous; coverage is incomplete even with no dependency rows.".into());
+    }
     if summary.unchecked > 0 {
         warnings.push("Scan incomplete: some packages were unresolved, unsupported or not checked; do not infer all are current.".into());
     }
     Ok(Report {
         mode: if working { "working-tree" } else { "committed" }.into(),
-        registry: lookup.registry().into(),
-        allowed_scopes: match &lookup {
+        registry: match (&ecosystem[..], root_lookup) {
+            ("yarn", Lookup::Public { .. }) => "public-yarn",
+            ("bun", Lookup::Public { .. }) => "public-bun",
+            _ => root_lookup.registry(),
+        }
+        .into(),
+        allowed_scopes: match root_lookup {
             Lookup::Public { allowed_scopes, .. } => allowed_scopes.to_vec(),
-            _ => Vec::new(),
+            _ => vec![],
         },
         project: None,
         scope,
         framework,
-        ecosystem: ctx.ecosystem,
-        source_digests: ctx.digests,
+        ecosystem,
+        source_digests,
         warnings,
         rows,
         summary,
+        root_node,
+        root_coverage_incomplete,
+        composer_reports,
+        nuget_reports,
+        nested_npm_reports,
+        coverage_warnings,
     })
 }
 

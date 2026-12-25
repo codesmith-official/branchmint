@@ -1,126 +1,391 @@
-<p align="center"><img src="docs/assets/showcase.png" alt="BranchMint local dependency dashboard, showing example data" width="100%"></p>
+<p align="center">
+  <img src="docs/assets/showcase.png" alt="BranchMint by CodeSmith: desktop product showcase" width="100%">
+</p>
 
-<p align="center"><strong>Stay fresh. Stay in control.</strong><br>Branch-aware dependency maintenance for developers and AI-assisted coding.</p>
+<p align="center">
+  <strong>Local-first dependency maintenance for developers and AI-assisted coding.</strong>
+</p>
 
-BranchMint checks the **exact local Git repository and branch you choose**, explains dependency updates, and prepares only changes you approve. Rust does the routine scans locally; an AI assistant is optional.
+<p align="center">
+  <a href="#project-status"><img alt="Development preview" src="https://img.shields.io/badge/status-development%20preview-E6A85A?style=flat-square"></a>
+  <a href="#architecture"><img alt="Rust core" src="https://img.shields.io/badge/core-Rust-DEA584?style=flat-square"></a>
+  <a href="#screenshots"><img alt="React portal" src="https://img.shields.io/badge/portal-React%20%2B%20Rust-48C6A0?style=flat-square"></a>
+  <a href="#supported-ecosystems"><img alt="npm" src="https://img.shields.io/badge/ecosystem-npm-CB3837?style=flat-square"></a>
+  <a href="#token-usage"><img alt="Zero LLM tokens for native scans" src="https://img.shields.io/badge/native%20scans-0%20LLM%20tokens-199B78?style=flat-square"></a>
+</p>
 
-| Local-first | Human-approved | No BranchMint LLM API |
-|---|---|---|
-| No mandatory cloud account or source upload | No automatic upgrades, commits, pushes or deployment | Routine scans use 0 BranchMint LLM tokens; hosted chat has its own costs |
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#token-usage">Token usage</a> ·
+  <a href="#privacy-and-data">Privacy</a> ·
+  <a href="#connect-an-ai-assistant">AI integration</a>
+</p>
 
-> **Alpha 0.1.0-alpha.4.** Intended for trusted test repositories. Packaged Windows x64, Ubuntu Linux x64, Intel macOS x64 and Apple Silicon ARM64 have native CI smoke evidence. Real host acceptance across platforms, actual provider delivery and signed update distribution remain pending. Not a production certification.
+> **Alpha.6 release candidate (source v0.1.0-alpha.6)** — This source is not a published release. Alpha.4 pilot and private Alpha.5 QA results do not qualify Alpha.6 binaries. Use an independently reviewed matching candidate on a disposable repository first; actual host acceptance and signing remain separate checks.
 
-## Install in Claude Code
+## Dependency updates without the guesswork
 
-Choose the package matching your computer and use Claude Code's plugin marketplace commands. No separate Rust, Node, terminal extraction or manual MCP configuration is needed for the packaged native scanner. The host must be installed, and your machine needs Git, its system libraries and access to this repository. Windows uses the standard Visual C++ runtime/UCRT; Ubuntu x64 uses glibc and OpenSSL 3 system libraries. See the platform requirements in [installation](docs/PILOT-INSTALL.md).
+BranchMint checks the manifest and lockfile on the **exact local Git branch you choose**. See patch, minor and major updates, decide which versions to approve, and validate the selected changes before applying anything. The native Rust engine does the routine work; AI is optional.
 
-| Your computer | Marketplace command |
-|---|---|
-| Windows 64-bit (Intel/AMD) | `/plugin marketplace add codesmith-official/branchmint#pilot/alpha4-windows-x64` |
-| Ubuntu Linux 64-bit (Intel/AMD) | `/plugin marketplace add codesmith-official/branchmint#pilot/alpha4-linux-x64` |
-| Intel Mac | `/plugin marketplace add codesmith-official/branchmint#pilot/alpha4-macos-x64` |
-| Apple Silicon Mac (M-series) | `/plugin marketplace add codesmith-official/branchmint#pilot/alpha4-macos-arm64` |
-| Windows/Linux ARM | Exact packaged pilot unavailable; do not install the wrong architecture. |
+| **0** native LLM tokens | **200** recent checks | **6** schedule intervals | **11** notification adapters |
+| :---: | :---: | :---: | :---: |
+| For local dependency scans | Per exact project and branch | From hourly to weekly, plus manual | Optional and authorization-gated |
 
-After adding the matching marketplace, type:
+- **Stay on your branch.** No automatic checkout switching, unrelated package upgrades or hidden cloud repository copies.
+- **Stay in control.** Approve exact versions, validate them in isolation and review compatibility changes only when needed.
+- **Stay informed.** Local reports, scheduled checks and optional team digests; no automatic commit, push or deployment.
+
+
+## Quick start
+
+### First use (installed native package)
+
+Install the matching verified native package through the available local marketplace, then in a chat for your local Git repository say **"Open BranchMint"** or **"Set up this repo and branch"**. No manual terminal/MCP configuration is needed for the bundled native package. BranchMint detects the accessible repository and current branch, opens the local browser, and returns the loopback link. Pick the exact branch and review preferences once. Manual checking and no registry/network access are safe starting defaults; opt in to scheduled checks (24h recommended) and public package names only if desired. Saved scope permission is reused; newly unverified names are skipped. Notifications and source updates remain separate approvals.
+
+Say **"BranchMint help"**, **"Fresh scan"**, **"Last report"**, **"Check history"**, **"Review selected updates"** or **"Open notifications"** (English, Gujarati and Roman Gujarati supported by the skill instructions). Host-provided skill picker entries may vary; use natural language if not shown. Reports distinguish locked, wanted, latest, recommended, unchecked and stale/dirty results. Only eligible root npm upgrades can currently be approved; other manager capability states and limits are shown separately. A local dashboard link does not work from other devices; Plugin release checks are separate from dependency scans: in Settings, enable BranchMint plugin updates and click Check for plugin updates, or separately opt in to daily (recommended) or weekly checks through the existing local background checker. The dashboard shows one persistent unread version notice until dismissed, labels unsigned GitHub release metadata and never downloads or installs an update. Publisher signing and external version alerts remain future work.
+
+### Claude Code marketplace
+
+This public source branch is a release candidate only. The default public marketplace and verified Alpha.4 pilot references remain separate until exact Alpha.6 distribution is reviewed and promoted.
+
+Use a matching, reviewed native archive from a verified release candidate; see [installation and checksum instructions](docs/PILOT-INSTALL.md). After extracting the Linux x64 candidate, for Claude Code 2.1.275 or newer:
 
 ```text
+/plugin install branchmint --marketplace /absolute/path/to/extracted-candidate
+```
+
+Open a fresh session in a disposable test Git repository and try `/branchmint:branchmint-help` or say “Open BranchMint”. No Bash, Node, Rust, or manually edited MCP configuration is needed for the packaged scanner (Git is required for Git projects and actual npm validation uses trusted project tools).
+
+**Planned public default install**, available only after the combined distribution is built, verified, and promoted:
+
+```text
+/plugin install branchmint --marketplace codesmith-official/branchmint
+```
+
+Or use the two-step equivalent:
+
+```text
+/plugin marketplace add codesmith-official/branchmint
 /plugin install branchmint@codesmith
 ```
 
-Use the plugin reload/reopen prompt if your host asks. **Do not add the default source branch as a native marketplace**: it lacks the compiled executable. The platform refs contain reviewed native package content. The Git installs are unsigned alpha packages, not curated directory listings. See [installation and troubleshooting](docs/PILOT-INSTALL.md) for host-specific instructions; [verification](docs/RELEASE-READINESS.md) for exact evidence.
+Marketplace registration alone does not install the plugin. The combined MCP bundle uses native OS selection for Windows x64, Linux x64, Intel and Apple Silicon macOS. Windows/Linux ARM64 are not supported by that bundle. Until promotion, the public default catalog may still refer to the previous source or release; do not assume it installs this candidate. See [marketplace release workflow](docs/UNIVERSAL-CLAUDE-MARKETPLACE.md). Preserve host trust prompts.
 
-Codex packaged plugin and Claude Desktop MCPB have separate host-specific support; the Alpha.4 package's native MCP and portal have passed extracted SDK testing, but actual interactive Alpha.4 desktop installation and logo/skill picker are not yet verified. See the [host matrix](docs/DISTRIBUTION.md).
+<details>
+<summary><strong>Build and run from source (Windows / macOS / Linux)</strong></summary>
 
-## First run: no guessing
+### 1. Build the native source alpha
 
-1. Open a coding session in a trusted local Git repository and say **"Open BranchMint"**.
-2. Click the returned local dashboard link, or use the browser tab BranchMint opens for you. Review the selected repository and exact branch. If multiple scopes match, choose the right one.
-3. Choose manual checking or opt in to automatic checks. Public npm lookup permission is off until you explicitly authorize eligible package names. Newly unapproved names are skipped.
-4. Click **Check updates**. Review the report, select the exact packages and versions you want, and keep the rest unchanged.
-5. Prepare and validate only selected updates. Review the changes and apply locally only after you confirm. A failed, incomplete, dirty or stale report must not authorize an upgrade.
+You need Git, Rust/Cargo and a supported platform linker to build the native binary. Node/npm are needed for the React build and when validating npm projects; the native scanner and local MCP server themselves do not require Node.
 
-The dashboard runs on your own computer. Its loopback URL is not a phone/LAN link; never share a session token.
+To inspect or build the reviewed public source, use a terminal in its local clone:
 
-<p align="center"><img src="docs/assets/setup-review.png" width="75%" alt="Example setup review with checking preferences and local confirmation"></p>
+```bash
+git clone https://github.com/codesmith-official/branchmint.git
+cd branchmint
+bash scripts/build-native.sh
+bash scripts/branchmint-native.sh --help
+```
 
-## What you can do
+On Windows, use Git Bash with a working Rust toolchain, or use the locked Cargo commands in the [source guide](docs/SOURCE-ALPHA-GUIDE.md#installation-source-alpha). The source installer does not silently install compilers, change global PATH or register a startup service.
 
-| Workflow | Purpose |
+### 2. Open the portal
+
+Build the React assets once and launch the Rust HTTP server:
+
+```bash
+npm ci --ignore-scripts
+npm run portal:build
+bash scripts/launch-portal.sh
+```
+
+Open the local URL printed by the launcher. Keep the URL fragment private; it contains the session token. Rust serves the compiled assets directly on the loopback interface, without a Node web server. The portal is currently accessible only on the computer running the engine; remote or phone access has not been implemented.
+
+### 3. Choose a project and check
+
+1. Add a project, browse or paste its repository path, then validate the exact branch.
+2. Set manual or automatic checks, optionally copy the global notification preferences, and review the setup.
+3. Click **Check updates**, select package versions and review your approvals.
+4. Prepare and validate the selected changes. Apply locally only after reviewing the result.
+
+For command-line workflows, see [CLI setup, approvals and history](docs/SOURCE-ALPHA-GUIDE.md#configure-a-project).
+
+</details>
+
+See [AI host integration](#connect-an-ai-assistant) for local MCP configuration and current host support.
+
+
+## How it works
+
+<p align="center">
+  <img src="docs/assets/workflow.gif" alt="Animated workflow: choose local branch, Rust scan, human approval, isolated preparation and tests, optional AI repair, verified local apply and notification history" width="100%">
+  <br><sub>Illustrated engine workflow. Native steps are deterministic; the optional AI branch uses your connected host only if you request it.</sub>
+</p>
+
+<details>
+<summary><strong>Under the hood: each of the seven stages</strong></summary>
+
+| Stage | Behind the scenes |
 |---|---|
-| Project setup | Bind the exact repository/branch, checking interval and permitted public package names |
-| Reports | Compare declared, locked, wanted, latest and recommended versions, including unknown or incomplete results |
-| Approved npm updates | Select specific versions; prepare in a disposable snapshot and validate project checks |
-| Compatibility review | Optional scoped AI proposal if an approved update breaks compatibility; review and revalidate before apply |
-| Check history | Up to 200 recent attempts per exact project/branch, including outcomes and historical reports |
-| Scheduled checks | Manual or 1/3/6/12/24/168-hour intervals; optional local worker; missed intervals catch up once |
-| Notification settings | Optional authorized recipients, events, developer alerts and manager digests; real provider acceptance not yet certified |
+| **1 · Configure** | Rust verifies the canonical local Git path, actual branch and framework. Project preferences and the schedule are bound to the chosen scope. |
+| **2 · Scan** | Read the selected committed manifest/lockfile; distinguish declared, locked, wanted and latest. Public npm metadata is opt-in. Dirty working-tree inspection is read-only. |
+| **3 · Approve** | Select exact package IDs and versions. A signed plan binds repo, branch, commit and evidence; stale or tampered approvals are rejected. |
+| **4 · Prepare** | Resolve the approved packages in a disposable snapshot. Run explicitly authorized baseline and updated package/project checks; never mark a failing validation as passed. |
+| **5 · Repair if needed** | Inspect compatibility impact. A connected AI assistant can propose a narrowly scoped candidate. You review it; Rust validates the candidate in isolation again. |
+| **6 · Apply locally** | Verify the selected clean worktree and confirmation. Apply only validated files; no automatic commit, push, merge or deployment. |
+| **7 · Keep history** | Persist the signed report and check outcome. An optional worker runs scheduled checks and can notify approved recipients. |
 
-<p align="center"><img src="docs/assets/workflow.gif" alt="Illustrated BranchMint workflow: select, scan, approve, validate, review, and apply" width="100%"></p>
+</details>
 
-## Ecosystem limits
+A failed, incomplete, dirty or stale report must not authorize an upgrade. Project scripts run in an isolated snapshot, **not a hardened security sandbox**; only permit trusted scripts.
 
-- **npm:** eligible direct dependencies, devDependencies and supported optional dependencies; lockfile-based reports and explicitly approved updates where supported by the engine. Unverified/private/custom origins are not treated as public.
-- **pnpm v9:** report-only for supported committed lockfile data. Public origin may be unknown for integrity-only entries; those require explicit name authorization and are labeled when unchecked. No pnpm upgrades.
-- Other package managers and ecosystems are not supported by this alpha. A report can be incomplete, unknown or unsupported. "Unchecked" does not mean current or safe.
+## Token usage
 
-See [report fields and the full user guide](docs/USER-GUIDE.md).
+**BranchMint does not call a language-model API itself.** Routine checking is performed by Rust and the usual local tools; no AI subscription or API-key is required just to run the native scanner. If you use a hosted AI assistant, its conversation and tool context can still count toward that provider's usage.
 
-## Chat commands
-
-Natural-language examples: **"BranchMint help"**, **"Fresh scan"**, **"Last report"**, **"Check history"**, **"Review selected updates"**, **"Open notifications"**. Skill instructions support English, Gujarati and Roman Gujarati; assistant behavior depends on the host. These are not promised native slash commands. The host may expose the nine skills through its picker or namespace.
-
-| Skill | Action |
+| Task | LLM token usage |
 |---|---|
-| branchmint | General workflows |
-| branchmint-help | Show command list |
-| branchmint-dashboard | Open local dashboard |
-| branchmint-setup | Configure the exact scope |
-| branchmint-scan | Fresh check |
-| branchmint-report | Latest cached report, no new scan |
-| branchmint-history | Recent checks |
-| branchmint-plan | Draft exact selected updates |
-| branchmint-notifications | Open local notification settings |
+| Portal or CLI project/branch setup | **0** from BranchMint |
+| Manual or scheduled dependency scan, including authorized npm metadata lookup | **0** |
+| Compare versions, generate reports, record history, calculate update type | **0** |
+| Native plan, approval, package resolution, lint/test/build or local application | **0** from BranchMint |
+| Local scheduler, catch-up, deduplication, authorized notifications | **0** |
+| Ask an AI assistant to configure a project or display a report through MCP | **Host tokens** for conversation, tool calls/results; Rust scan itself remains zero |
+| Ask AI to explain risks, review code or propose a compatibility patch | **Host tokens** if the assistant handles that request |
+| Review, revalidate or apply an existing candidate through portal/CLI | **0** from BranchMint |
 
-## Privacy and safety
+No fixed token cost is advertised. The optional host model, report size, conversation history and repair complexity determine its usage; package downloads and normal network traffic are separate from LLM tokens. Native project scripts can have their own external behavior, including their own API calls.
 
-Local state, source and history stay on your machine by default. No BranchMint-operated cloud backend, mandatory telemetry, or model API. Optional public npm lookups send authorized package names; authorized prep/downloads and trusted project scripts may use the network; authorized notification providers receive the relevant payload; a hosted AI assistant receives requested scoped tool results/code per its own policies. Credentials belong in your OS credential vault and the local Notifications settings, **not chat or source files**. Project scripts execute in a disposable snapshot, not a hardened security sandbox. Only authorize trusted code and exact recipient destinations.
+## Privacy and data
 
-See [user guide](docs/USER-GUIDE.md), [architecture](docs/ARCHITECTURE.md), and [security policy](SECURITY.md).
+**No BranchMint-hosted cloud backend. No mandatory cloud account.** The project registry, check history, signed scans, approvals, local schedules and repair artifacts are stored on your computer. There is no automatic repository upload or sync to a BranchMint service.
+
+| Data / action | Where it stays or goes |
+|---|---|
+| Local Git repo path, source, manifest, lockfile, working-tree state | Local filesystem; native scans do not upload source to an LLM or npm registry. |
+| Scan results, previous reports, project preferences, approvals, local worker state | Local signed application state. |
+| Provider credentials | Protected local OS credential vault; not stored in project JSON, logs or the Git repo. |
+| Public package metadata | With permission, eligible public package names go to npm. Private, custom, mixed or unverified package origins are withheld. |
+| Package preparation | Approved npm resolution/downloads and trusted scripts may use network services; inspect your project's scripts and policies. |
+| Optional team notification | Only the configured, separately authorized provider/recipient receives the relevant notification payload. |
+| Optional AI chat/MCP | The selected host receives requested, scoped tool results. A repair request may expose affected code/context to that host. Its processing and retention policies apply. |
+
+The portal is loopback-only with exact host/origin and bearer-token validation. The MCP server is local stdio with an explicit workspace/project scope. Do not share the local URL token, credentials, or a report containing sensitive project information. No claim is made that all work is offline once you enable registry access, external AI or notifications.
 
 ## Screenshots
 
-Actual BranchMint interface captured in demonstration mode or disposable local repositories. These are illustrative screenshots, not claims of live provider delivery or current package versions. Synthetic project/recipient data; no real notifications.
+The overview and history screenshots below use the built-in sample-data preview. Setup, preferences and upgrade dialogs come from actual browser interactions against disposable local repositories. Local filesystem paths are masked; notification addresses are fictitious and no messages were sent.
 
 <details>
-<summary>Dashboard, setup, approval and history</summary>
-<p><img src="docs/assets/dashboard-light.png" width="100%" alt="Light dashboard example"></p>
-<p><img src="docs/assets/dashboard-dark.png" width="100%" alt="Dark dashboard example"></p>
-<p><img src="docs/assets/setup-repository.png" width="100%" alt="Repository setup"></p>
-<p><img src="docs/assets/setup-preferences.png" width="100%" alt="Preferences"></p>
-<p><img src="docs/assets/approval.png" width="100%" alt="Exact version approval"></p>
-<p><img src="docs/assets/prepare.png" width="100%" alt="Preparation review"></p>
-<p><img src="docs/assets/validation.png" width="100%" alt="Validation result"></p>
-<p><img src="docs/assets/applied.png" width="100%" alt="Example completed local apply"></p>
-<p><img src="docs/assets/check-history.png" width="100%" alt="Check history"></p>
-<p><img src="docs/assets/historical-report.png" width="100%" alt="Historical report"></p>
+<summary><strong>Project setup — repository, schedule and review (3 screenshots)</strong></summary>
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/setup-repository.png" alt="Repository and exact branch setup"><br><strong>1. Repository and branch</strong><br><sub>Browse, validate the local Git repo and select its branch.</sub></td>
+    <td width="50%"><img src="docs/assets/setup-preferences.png" alt="Project schedule and notification preferences"><br><strong>2. Preferences</strong><br><sub>Set the checking interval and notification preferences.</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><img src="docs/assets/setup-review.png" width="65%" alt="Review and confirm project setup"><br><strong>3. Review and save</strong><br><sub>Confirm the exact project and scope. Nothing is installed or sent by saving.</sub></td>
+  </tr>
+</table>
+
 </details>
 
 <details>
-<summary>Notification and background-check settings</summary>
-<p><img src="docs/assets/project-notifications.png" width="100%" alt="Project notification settings"></p>
-<p><img src="docs/assets/global-notifications.png" width="100%" alt="Global notification preferences"></p>
-<p><img src="docs/assets/background-checker.png" width="100%" alt="Background worker settings"></p>
+<summary><strong>Approval, preparation, compatibility and application (4 screenshots)</strong></summary>
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/approval.png" alt="Review exact selected package versions"><br><strong>Approve exact updates</strong></td>
+    <td width="50%"><img src="docs/assets/prepare.png" alt="Separate consent to prepare and run trusted checks"><br><strong>Prepare in isolation</strong></td>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/validation.png" alt="Compatibility result and explicit local apply confirmation"><br><strong>Validate and review</strong><br><sub>Baseline and updated checks must pass.</sub></td>
+    <td><img src="docs/assets/applied.png" alt="Verified local apply completed"><br><strong>Apply locally</strong><br><sub>Only the approved dependency changed in the live test fixture.</sub></td>
+  </tr>
+</table>
+
 </details>
 
-## Support, updates and development
+### Check history
 
-- [Full user guide](docs/USER-GUIDE.md) | [Install, update and uninstall](docs/PILOT-INSTALL.md) | [Host compatibility](docs/DISTRIBUTION.md)
-- [Source build and CLI](docs/SOURCE-ALPHA-GUIDE.md) | [Architecture](docs/ARCHITECTURE.md) | [Verification scope](docs/RELEASE-READINESS.md)
-- For ordinary bugs, open a GitHub issue with platform, version, redacted error and a minimal synthetic reproduction. Never post credentials, private source or sensitive reports. For vulnerabilities, see [security policy](SECURITY.md) before sharing details.
-- Plugin upgrade notifications and signed release updates are **not implemented**. Upgrade deliberately through the host after reviewing the next verified matching package. Check the displayed version. No automatic executable replacement.
-- Developers: build with Git, Rust/Cargo and platform linker; Node/npm for the React development build and trusted npm project validation. Run `npm ci --ignore-scripts`, `npm run sanity`, `node native/check.mjs --release`. See [source guide](docs/SOURCE-ALPHA-GUIDE.md) for commands and limitations.
+<p align="center"><img src="docs/assets/check-history.png" alt="Branch-specific check history showing dates, manual or scheduled source, result, packages, updates, unchecked count and duration" width="100%"></p>
 
-Original BranchMint source is licensed under [MIT](LICENSE). See [third-party notices](THIRD-PARTY-NOTICES.md); the exact all-target Cargo.lock archives were checksum-verified and their license texts included, apart from one unsupported UEFI-only crate; the notice inventory is not a legal certification. Release readiness and platform support are intentionally limited.
+Every real check attempt is recorded: manual, scheduled, AI-chat or read-only working-tree. Filter by branch, source and outcome. Inspect the original report without granting approval from an old result.
 
-Made by **CodeSmith**.
+<details>
+<summary>Open a historical report preview</summary>
+
+<p align="center"><img src="docs/assets/historical-report.png" alt="Historical dependency report with exact saved package versions" width="70%"></p>
+
+The latest 200 attempts per exact project/repository/branch are visible. Failed and deferred attempts without a report do not fabricate zero counts; idle polls do not create fake checks.
+
+</details>
+
+<details>
+<summary><strong>Team notifications and global preferences (2 screenshots)</strong></summary>
+
+<p align="center"><img src="docs/assets/project-notifications.png" alt="Project notification overview with connection, delivery and queue preview controls" width="100%"></p>
+<p align="center"><img src="docs/assets/global-notifications.png" alt="Global notification manager with example developer recipient, channel, frequency, manager digest and event selectors" width="84%"></p>
+
+Configure project preferences or copy a global preset. Choose developer/manager roles, update/completion/failure events and digest frequency. Email, Slack, Teams, Google Chat, Discord, Telegram, Mattermost, Rocket.Chat, Webex, Matrix and custom HTTPS are supported by the alpha adapters; real provider delivery remains a release test gate.
+
+Credentials are entered through the local terminal and stored in the OS credential vault, never pasted into project settings or chat. Actual delivery requires separate authorization.
+
+</details>
+
+<details>
+<summary><strong>Light and dark desktop themes (2 screenshots)</strong></summary>
+
+<p align="center"><img src="docs/assets/dashboard-light.png" alt="Light theme dependency dashboard" width="100%"></p>
+
+<p align="center"><img src="docs/assets/dashboard-dark.png" alt="Dark theme dependency dashboard" width="100%"></p>
+
+</details>
+
+## Scheduler
+
+Choose manual checks or automatic intervals: **1, 3, 6, 12, 24 or 168 hours** per project. The local worker does not upgrade packages. When the PC is off, checks pause; when the worker resumes, it performs at most one catch-up scan for each due project and then resumes the normal interval. No flood of missed checks.
+
+<p align="center"><img src="docs/assets/background-checker.png" alt="Background checker settings and catch-up behavior" width="74%"></p>
+
+Local startup registration is opt-in and separately confirmed. The Windows, macOS and Linux adapters exist; real startup behavior on every OS still needs end-to-end verification. See [scheduling and notifications](docs/SOURCE-ALPHA-GUIDE.md#scheduler-and-notifications).
+
+## Connect an AI assistant
+
+**Codex chat-first setup (alpha.2).** Install the matching verified native BranchMint marketplace package, then ask “Open BranchMint and set up this repo.” The plugin starts a local browser portal and provides a clickable local link; the user reviews setup and connects email in the browser, without editing MCP JSON or opening a terminal. Credentials remain in the OS credential vault, not the chat or project files. Projectless sessions can use the portal; repository-scoped sessions can access only locally authorized projects in their current workspace. See [chat setup](docs/CHAT-WORKFLOWS.md) and [private pilot installation](docs/PILOT-INSTALL.md).
+
+BranchMint's local MCP server lets a coding host request structured reports and draft configurations or repair candidates. The **Rust core remains the authority** for validating paths, branch existence and signed plans. Chat tools cannot approve changes, install packages, apply files, enable startup or perform real sends.
+
+The [Claude Code marketplace setup](#quick-start) is documented above. A public Claude directory listing is intentionally outside the current alpha.
+
+### Other MCP-capable local coding hosts
+
+Configure your host's supported local stdio transport, using the absolute native binary path:
+
+```json
+{
+  "mcpServers": {
+    "branchmint": {
+      "command": "/absolute/path/to/branchmint-native",
+      "args": [
+        "mcp", "/absolute/path/to/local-state",
+        "--workspace", "/path/to/sample-repo",
+        "--project", "sample"
+      ]
+    }
+  }
+}
+```
+
+This is a standard local transport example, not a claim that every host accepts the same config. Both GitHub source registration routes and a packaged Windows Claude Code MCP connection were verified. The Desktop MCPB schema and launch were verified; actual Desktop Chat UI, ChatGPT/Codex and other host installations remain release gates. Browser/mobile-only chats need a separately authenticated bridge to local files; that remote integration is not released.
+
+Try a natural-language request in your usual language:
+
+- "Set up BranchMint for this repository and the current branch."
+- "Show the latest dependency report for feature."
+- "Show my last five scheduled checks."
+- "Aa repo ane aa branch configure kari de."
+
+Your host LLM interprets the wording; Rust validates the exact path and branch, and requests local confirmation for setup. See [chat workflows](docs/CHAT-WORKFLOWS.md).
+
+## Supported ecosystems
+
+| Area | Current scope |
+|---|---|
+| Git | Local repositories, regardless of remote: GitHub, Bitbucket, GitLab or no remote |
+| npm | Root package.json and npm lockfile v2/v3; eligible direct public dependencies, devDependencies and optionalDependencies with verified provenance may be approved. Overrides, peers, unsupported or ambiguous specs remain report-only. |
+| pnpm | Lockfile v9 reports; upgrade execution remains qualification-pending. |
+| Composer | Tracked PHP/Composer manifests and locks report separately; no production upgrade execution. |
+| Yarn | Classic v1 and supported Berry metadata 4/6/8/10 reports; upgrade execution remains qualification-pending. |
+| Bun | Supported text lock v1/v2 reports; upgrade execution remains qualification-pending; binary locks unsupported. |
+| NuGet | Tracked supported project lock snapshots, listed stable public catalog reporting; no production upgrade execution or proven source/compatibility from lock alone. |
+| Mixed roots | Separate report groups and exact-name permissions per ecosystem; nested Node and additional managers are report-only. |
+| Security advisory feeds | Not implemented; engine dependencies audited separately. |
+| Platforms | Windows x64, Linux x64 and macOS Intel/Apple Silicon candidate package targets; actual combined host acceptance pending. |
+
+## Architecture
+
+```mermaid
+flowchart TD
+  A["React portal / CLI"] --> C["Native Rust core"]
+  B["Optional AI chat"] --> M["Scoped MCP (local stdio)"]
+  M --> C
+  C --> G["Exact Git snapshot + npm adapter"]
+  C --> H["Signed local state + history"]
+  C --> P["Human-approved plan"]
+  P --> V["Isolated preparation and validation"]
+  V -->|Checks pass| R["Review and explicit local apply"]
+  V -->|Repair required| X["Optional AI candidate; human review"]
+  X --> V
+  H --> S["Local scheduler and notification queue"]
+  S --> N["Authorized recipients only"]
+```
+
+Rust owns the scanning, approval, state, scheduler and upgrade rules. React + TypeScript own presentation; Vite builds local assets, and the native HTTP server serves them. The previous JS implementation is retained as the regression reference, not as the intended native runtime.
+
+- [Native Rust migration](docs/RUST-MIGRATION.md)
+- [Portal architecture and verification](docs/PORTAL-RUST-REACT.md)
+- [Notification engine](docs/NOTIFICATION-ENGINE.md)
+- [Distribution and installation](docs/DISTRIBUTION.md)
+- [Private pilot install](docs/PILOT-INSTALL.md) and [release-readiness evidence](docs/RELEASE-READINESS.md)
+- [Full source-alpha CLI guide](docs/SOURCE-ALPHA-GUIDE.md)
+
+## Measured locally
+
+The native executable's startup was measured against the retained JavaScript reference on the same Windows machine, using the existing benchmark script.
+
+| Measurement | Native Rust | JS reference |
+|---|---:|---:|
+| Median process startup + --help (5 measured runs, warm-up excluded) | 44 ms | 327 ms |
+| Optimized native executable | 11,319,296 bytes (10.8 MiB) | Not comparable |
+
+These are local startup measurements, **not** a full-scan, RAM or network-speed benchmark. Reproduce with node native/benchmark.mjs after building the optimized native binary.
+
+## Project status
+
+| Capability | Status |
+|---|---|
+| Native scan, exact approval, validation and interrupted-apply recovery | Implemented and fixture-tested |
+| Local scheduler, multi-project settings and history | Implemented and fixture-tested |
+| React portal with compact counters, themes, responsive layout | Actual Windows browser/API tests passed |
+| Local MCP / Claude marketplace source structure | Both source registration routes; actual Windows packaged Claude Code MCP connection passed |
+| Windows x64 private pilot ZIP and Desktop MCPB | Checksum, packaged API and SDK validated; unsigned Desktop UI pilot pending |
+| Actual provider connections and sends | Adapter/transport fixtures tested; fresh real-provider verification pending |
+| Cross-platform real startup, actual client installation, signed release bundles | Pending |
+| Alpha.6 distribution | Candidate source only; no promotion, final host acceptance or attestation performed by this change |
+
+The private Alpha.5 candidate passed 120 native tests, 59 JavaScript tests and 17 packaging tests, plus Windows and Linux synthetic package smoke. The distinct public source candidate must be rebuilt and verified independently on all supported targets. These results are not production certification.
+
+## Development
+
+```bash
+npm ci --ignore-scripts
+npm run sanity
+npm run sanity -- --live
+npm run hooks:install
+```
+
+The mandatory pre-push workflow checks the clean commit, whitespace, high-confidence credential patterns, React production build/typecheck, JS regression, Rust format/Clippy/locked tests, MCP, scanner parity, and Rust portal HTTP behavior. Live fixtures use disposable trusted repositories. See [verification](docs/VERIFICATION.md). The workflow GIF and product showcase are reproducible with [render-workflow.py](docs/render-workflow.py), [render-showcase.py](docs/render-showcase.py) and Pillow. See [README design references and media reproduction](docs/README-DESIGN-NOTES.md).
+
+## License
+
+MIT; see [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+<p align="center"><strong>BranchMint by CodeSmith</strong><br><sub>One branch at a time. Only the changes you approve.</sub></p>
+
+### Dashboard troubleshooting and local project management (development changes)
+
+- A dirty selected checkout can show detected updates, but cannot authorize approval. Unchecked packages remain unknown; an incomplete or stale report cannot approve changes. Resolve local changes yourself and choose Recheck branch; BranchMint does not commit, stash, discard, or switch branches.
+- Edit project and Remove project are labeled local controls. Removing the reviewed registration stops its eligibility for scheduled checks and delivery while preserving Git files, branches, commits, local histories, recovery records and credentials. Busy operations or unfinished recovery block removal.
+- Linux background checker status separately describes the service registration, enabled state and running/failed state. After reviewing the diagnostics and explicit local confirmation, Start or Restart is available when appropriate. It never silently changes startup settings. Other OS-specific controls retain their existing behavior.
+- Read the [publisher provenance design](docs/PROVENANCE-DESIGN.md) for the proposed next-release artifact verification process. Current native binaries are unsigned; a checksum alone is not publisher verification. Do not ignore the host's trust warning.
+### Mixed Node + PHP repositories (unreleased private development)
+
+The report can separate the repository-root Node dependencies, tracked nested Node roots (such as frontend), and Composer roots (such as backend Laravel). A Composer-only branch does not need package.json. Review overall coverage and each group's counts and locked/wanted/latest/candidate values; report-only candidates are not validated upgrades. Root npm and nested Node use independent opt-in, with public-origin provenance checks. Composer requires exact individually reviewed public package names, known source/distribution provenance and bounded Packagist metadata verification. No prior npm permission authorizes Packagist. Additional ecosystem lookups run manually; existing scheduled checks and outbound notification payloads remain root npm only. See [Composer reporting design](docs/COMPOSER-REPORT-DESIGN.md).
+
+### Additional report-only managers (unreleased private development)
+
+Yarn Classic v1 and supported Berry metadata 4/6/8/10 locks, Bun text lockfile v1 or v2/configVersion 1, and NuGet tracked project lock snapshots now have separate read-only reporting. Yarn/Bun require individually reviewed exact package names for public npm metadata, separately per manager; NuGet requires exact lowercase package IDs for the listed stable public catalog, which cannot prove actual source feed or compatibility. No Yarn/Bun/NuGet approval, upgrade, restore, install, automatic schedule or notification payload. Binary bun.lockb, unsupported/shared workspace or custom registry, complex constraints and unresolved locks stay unknown. See [Yarn/Bun limits](docs/YARN-BUN-REPORT-DESIGN.md) and [NuGet limits](docs/NUGET-REPORTS.md). More ecosystems remain planned, not supported by this implementation.

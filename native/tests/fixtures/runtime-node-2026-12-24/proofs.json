@@ -1,0 +1,38 @@
+{
+  "escape-string-regexp@4.0.0": {
+    "dist": {
+      "integrity": "sha512-TtpcNJ3XAzx3Gq8sWRzJaVajRs0uVxA2YAkdb1jm2YkPz4G6egUFAyA3n5vtEIZefPk5Wa4UXbKuS5fKkJWdgA==",
+      "shasum": "14ba83a5d373e3d311e5afca29cf5bfad965bf34",
+      "tarball": "https://registry.npmjs.org/escape-string-regexp/-/escape-string-regexp-4.0.0.tgz"
+    },
+    "engines": {
+      "node": ">=10"
+    },
+    "name": "escape-string-regexp",
+    "version": "4.0.0"
+  },
+  "is-number@6.0.0": {
+    "dist": {
+      "integrity": "sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==",
+      "shasum": "e6d15ad31fc262887cccf217ae5f9316f81b1995",
+      "tarball": "https://registry.npmjs.org/is-number/-/is-number-6.0.0.tgz"
+    },
+    "engines": {
+      "node": ">=0.10.0"
+    },
+    "name": "is-number",
+    "version": "6.0.0"
+  },
+  "is-number@7.0.0": {
+    "dist": {
+      "integrity": "sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng==",
+      "shasum": "7535345b896734d5f80c4d06c50955527a14f12b",
+      "tarball": "https://registry.npmjs.org/is-number/-/is-number-7.0.0.tgz"
+    },
+    "engines": {
+      "node": ">=0.12.0"
+    },
+    "name": "is-number",
+    "version": "7.0.0"
+  }
+}

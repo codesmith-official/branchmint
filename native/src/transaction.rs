@@ -95,7 +95,7 @@ fn common_dir(repo: &Path) -> Result<PathBuf> {
     )?)?;
     Ok(dunce::canonicalize(s.trim())?)
 }
-fn read_regular(p: &Path) -> Result<Vec<u8>> {
+pub(crate) fn read_regular(p: &Path) -> Result<Vec<u8>> {
     let m = fs::symlink_metadata(p)?;
     if !m.is_file()
         || m.file_type().is_symlink()
@@ -132,7 +132,7 @@ fn retain_eol(prepared: &[u8], original: &[u8]) -> Result<Vec<u8>> {
         },
     )
 }
-fn stage(path: &Path, bytes: &[u8], original: &Path) -> Result<()> {
+pub(crate) fn stage(path: &Path, bytes: &[u8], original: &Path) -> Result<()> {
     if path.try_exists()? {
         if read_regular(path)? == bytes {
             return Ok(());
@@ -155,7 +155,7 @@ fn stage(path: &Path, bytes: &[u8], original: &Path) -> Result<()> {
     f.sync_all()?;
     Ok(())
 }
-fn replace(from: &Path, to: &Path) -> Result<()> {
+pub(crate) fn replace(from: &Path, to: &Path) -> Result<()> {
     // A same-size replacement with the original whole-second mtime can look
     // clean to Git's stat cache on Windows. Distinguish the staged file before
     // renaming it, without mutating the index.
@@ -179,7 +179,7 @@ fn replace(from: &Path, to: &Path) -> Result<()> {
     fs::File::open(to.parent().ok_or("Missing transaction parent")?)?.sync_all()?;
     Ok(())
 }
-fn lock_journal(store: &Store, token: &str) -> Result<FileLease> {
+pub(crate) fn lock_journal(store: &Store, token: &str) -> Result<FileLease> {
     let path = store.journal_dir(token, false)?.join("lease");
     let m = fs::symlink_metadata(&path)?;
     if !m.is_file() || m.file_type().is_symlink() || dunce::canonicalize(&path)? != path {
@@ -187,6 +187,44 @@ fn lock_journal(store: &Store, token: &str) -> Result<FileLease> {
     }
     let f = fs::OpenOptions::new().read(true).write(true).open(path)?;
     FileLease::acquire(f, "Apply or another recovery process still active")
+}
+/// Share one write lease across every manager and duplicate project registration.
+pub(crate) fn lock_worktree(store: &Store, worktree: &Path) -> Result<FileLease> {
+    let canonical = dunce::canonicalize(worktree)?;
+    store.operation_lease(
+        "upgrade-transactions",
+        &scan::hash(&serde_json::to_vec(&canonical)?),
+    )
+}
+/// Check signed journals for the exact target independent of project registration.
+pub(crate) fn ensure_worktree_clear(store: &Store, worktree: &Path) -> Result<()> {
+    let pending = "Pending or unreadable recovery journal. Recover before another apply.";
+    let mut tokens: BTreeSet<String> = store.journal_tokens()?.into_iter().collect();
+    if tokens.is_empty() {
+        return Ok(());
+    }
+    for run_id in store.artifact_ids(crate::state::RUNS)? {
+        let run: PreparedRun = store.get(crate::state::RUNS, &run_id)?;
+        if !tokens.remove(&run.artifact_token) {
+            continue;
+        }
+        let (journal_id, journal) = store
+            .open_journal::<Journal>(&run.artifact_token, "journal")?
+            .ok_or(pending)?;
+        if journal.run_id != run_id || journal.plan_id != run.plan_id {
+            return Err(pending.into());
+        }
+        if journal.target.repo == worktree
+            && check_outcome(store, &run, &journal_id, &run_id)?.is_none()
+        {
+            return Err(pending.into());
+        }
+    }
+    crate::upgrade::transaction::ensure_worktree_clear(store, worktree, &mut tokens)?;
+    if !tokens.is_empty() {
+        return Err(pending.into());
+    }
+    Ok(())
 }
 fn target_for(plan: &Plan, worktree: &Path, clean: bool) -> Result<Target> {
     let s = repository::scope(worktree, &plan.scope.branch)?;
@@ -371,6 +409,41 @@ fn check_outcome(
     }
     Ok(Some(o))
 }
+/// A missing/incomplete journal is not safe to orphan. No checkout files are
+/// inspected or changed here; only signed local run/plan/journal records.
+pub(crate) fn ensure_removable(store: &Store, project_id: &str) -> Result<()> {
+    let pending =
+        "Pending or unreadable recovery journal. Complete recovery before removing the project.";
+    let mut tokens: BTreeSet<String> = store.journal_tokens()?.into_iter().collect();
+    if tokens.is_empty() {
+        return Ok(());
+    }
+    for run_id in store.artifact_ids(crate::state::RUNS)? {
+        let run: PreparedRun = store.get(crate::state::RUNS, &run_id)?;
+        if !tokens.remove(&run.artifact_token) {
+            continue;
+        }
+        let plan: Plan = store.get(crate::state::PLANS, &run.plan_id)?;
+        // Other identifiable projects keep their own recovery lifecycle.
+        if !plan.project.as_ref().is_some_and(|p| p.id == project_id) {
+            continue;
+        }
+        let (journal_id, journal) = store
+            .open_journal::<Journal>(&run.artifact_token, "journal")?
+            .ok_or(pending)?;
+        if journal.run_id != run_id
+            || journal.plan_id != run.plan_id
+            || check_outcome(store, &run, &journal_id, &run_id)?.is_none()
+        {
+            return Err(pending.into());
+        }
+    }
+    crate::upgrade::transaction::ensure_removable(store, project_id, &mut tokens)?;
+    if !tokens.is_empty() {
+        return Err(pending.into());
+    }
+    Ok(())
+}
 fn finish(
     store: &Store,
     run: &PreparedRun,
@@ -502,7 +575,25 @@ impl Transaction<'_> {
             run_id,
             repair_id,
         } = *self;
+        let _project = plan
+            .project
+            .as_ref()
+            .map(|p| store.operation_lease("projects", &p.id))
+            .transpose()?;
+        crate::project::verify_binding(
+            store,
+            plan.project.as_ref(),
+            &plan.scope.repo,
+            &plan.scope.branch,
+            &plan.registry,
+            &plan.allowed_scopes,
+        )?;
         let target = target_for(plan, worktree, true)?;
+        let _worktree = lock_worktree(store, &target.repo)?;
+        if target_for(plan, worktree, true)? != target {
+            return Err("Selected worktree changed while acquiring write lease".into());
+        }
+        ensure_worktree_clear(store, &target.repo)?;
         if inputs.len() < 2
             || inputs.len() > 7
             || inputs[0].path != "package.json"
@@ -617,6 +708,12 @@ impl Transaction<'_> {
             run_id,
             repair_id,
         } = *self;
+        let _project = plan
+            .project
+            .as_ref()
+            .map(|p| store.operation_lease("projects", &p.id))
+            .transpose()?;
+        let _worktree = lock_worktree(store, worktree)?;
         let _lease = lock_journal(store, &run.artifact_token)?;
         let (id, j) = verify_journal(store, run, plan, run_id, repair_id, source_paths)?;
         if check_outcome(store, run, &id, run_id)?.is_some() {
@@ -940,6 +1037,50 @@ mod tests {
             .unwrap();
         fs::write(f.repo.join("package.json"), &f.after_m).unwrap();
         j
+    }
+    #[test]
+    fn project_removal_refuses_unfinished_and_orphaned_recovery_journals() {
+        let mut f = fixture();
+        // Bind the synthetic run to a project; no actual project state or user
+        // repository is accessed in this journal-only gate test.
+        f.plan.project = Some(crate::project::Binding {
+            id: "sample".into(),
+            digest: "fixture".into(),
+        });
+        f.plan_id = f.store.put(crate::state::PLANS, &f.plan).unwrap();
+        f.run.plan_id = f.plan_id.clone();
+        // Existing fixture run has another token. Build a separate token so the
+        // signed project run has a unique journal token.
+        let (token, _) = f.store.create_run_directory().unwrap();
+        f.run.artifact_token = token;
+        f.run_id = f.store.put(RUNS, &f.run).unwrap();
+        assert!(ensure_removable(&f.store, "sample").is_ok());
+        let journal = interrupted(&f);
+        assert!(ensure_worktree_clear(&f.store, &journal.target.repo).is_err());
+        let worktree_lease = lock_worktree(&f.store, &journal.target.repo).unwrap();
+        assert!(lock_worktree(&f.store, &journal.target.repo).is_err());
+        drop(worktree_lease);
+        assert!(lock_worktree(&f.store, &journal.target.repo).is_ok());
+        assert!(ensure_removable(&f.store, "sample").is_err());
+        assert!(ensure_removable(&f.store, "unrelated").is_ok());
+        let (journal_id, _) = f
+            .store
+            .open_journal::<Journal>(&f.run.artifact_token, "journal")
+            .unwrap()
+            .unwrap();
+        finish(
+            &f.store,
+            &f.run,
+            &journal_id,
+            &journal.run_id,
+            "rolled_back",
+        )
+        .unwrap();
+        assert!(ensure_removable(&f.store, "sample").is_ok());
+        assert!(ensure_worktree_clear(&f.store, &journal.target.repo).is_ok());
+        let (orphan, _) = f.store.create_run_directory().unwrap();
+        f.store.journal_dir(&orphan, true).unwrap();
+        assert!(ensure_removable(&f.store, "sample").is_err());
     }
     #[test]
     fn same_second_atomic_replace_remains_visible_to_git() {

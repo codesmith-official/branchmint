@@ -1,7 +1,5 @@
 # Rust native migration (in progress)
 
-> Historical development checkpoints; implementation details and test counts describe those stages. For current Alpha.4 end-user behavior and support, see [User guide](USER-GUIDE.md) and [Release verification](RELEASE-READINESS.md).
-
 Baseline: `846b9822ebdc008e19fa884864ecfd024e14540d5e8fc336c423dc74f33d9161`.
 
 The verified JavaScript implementation remains the reference until the native implementation passes equivalent behavior and safety tests. Do not remove it, change production defaults, or publish a partial migration before parity is demonstrated. The uncommitted portal foundation is intentionally preserved; UI work follows the native migration.

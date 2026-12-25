@@ -1,7 +1,5 @@
 # React + Rust portal implementation
 
-> Historical development checkpoints; implementation details and test counts describe those stages. For current Alpha.4 end-user behavior and support, see [User guide](USER-GUIDE.md) and [Release verification](RELEASE-READINESS.md).
-
 The Rust core remains authoritative. The previous Node portal draft is preserved separately; this phase does not restore the Node server.
 
 ## Interface

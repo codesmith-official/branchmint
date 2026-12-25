@@ -1,0 +1,3 @@
+*.json -text
+*.yaml -text
+*.lock -text

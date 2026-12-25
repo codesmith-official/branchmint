@@ -24,7 +24,7 @@ export {LocalScheduler,parseScanInterval} from './local-scheduler.mjs';
 export {renderChannelPreview} from './notification-preview.mjs';
 export {LIMIT,canonical,hash,idFor,json,readSmall,assertRealDirectory,Store,signature} from './artifact-store.mjs';
 export {validateArtifact,validateSelections,scanPage} from './contracts.mjs';
-export const VERSION='0.1.0-alpha.4';
+export const VERSION='0.1.0-alpha.6';
 export const DIRECT=['dependencies','devDependencies','optionalDependencies','peerDependencies'];
 export const own=(o,k)=>o!=null&&Object.hasOwn(o,k)?o[k]:undefined;
 export const fail=(message)=>{throw new Error(message)};

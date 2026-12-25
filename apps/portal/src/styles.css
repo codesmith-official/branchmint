@@ -30,3 +30,22 @@
 .history-panel>.panel-heading{align-items:flex-start}.history-scroll{overflow-x:auto}.history-table{min-width:790px}.history-table td b,.history-table td small{display:block}.history-table td small{font-size:10px;color:var(--muted);margin-top:3px;max-width:180px}.history-table th:first-child,.history-table td:first-child{width:auto;min-width:158px}.history-table th:last-child,.history-table td:last-child{text-align:right}.historical-rows{display:grid;border:1px solid var(--border);border-radius:12px;overflow:hidden}.historical-rows>div{display:flex;gap:9px;align-items:center;padding:10px;border-bottom:1px solid var(--border);font-size:12px}.historical-rows>div:last-child{border-bottom:0}.historical-rows>div>div{flex:1;min-width:0}.historical-rows strong,.historical-rows small{display:block;overflow-wrap:anywhere}.historical-rows .badge{max-width:115px;white-space:normal}@media(max-width:760px){.sidebar nav .nav-button{font-size:11px;flex:0 0 auto;padding:7px 9px}.history-scroll{overflow:visible}.history-table{min-width:0;width:100%}.history-table tbody tr{display:grid;grid-template-columns:1fr 1fr;grid-template-areas:none;gap:11px;padding:12px 14px}.history-table tbody td{grid-area:auto!important;padding:0!important;width:auto!important;min-width:0!important;font-size:12px;text-align:left!important}.history-table tbody td:first-child{grid-column:1/-1}.history-table tbody td:before{content:attr(data-label)!important;display:block;color:var(--muted);font-size:10px;font-weight:500;margin-bottom:3px}.history-table tbody td:last-child{grid-column:1/-1}.historical-rows>div{flex-wrap:wrap}.historical-rows>div>div{flex-basis:100%}}
 
 .connection-test-result{grid-column:1/-1;width:100%;overflow-wrap:anywhere}
+
+/* Keep project actions discoverable and one concise approval blocker readable on mobile. */
+.project-controls{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;min-width:0}.project-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.report-limits{align-items:flex-start;gap:12px}.report-limits-body{flex:1;min-width:0}.report-limits-body strong{display:block;font-size:14px;margin-bottom:6px}.report-limits-body p{margin:5px 0;line-height:1.5}.report-next-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.report-limits-body details{margin-top:8px}.report-limits-body details summary{cursor:pointer;font-weight:650}
+@media(max-width:760px){.project-controls{width:100%;align-items:flex-start;gap:10px}.project-actions{flex-wrap:wrap}.project-actions .button,.report-next-actions .button{min-height:40px}.report-limits{gap:8px}.report-limits-body p{overflow-wrap:anywhere}}
+
+/* Small state transitions. The idle indicator settles; no perpetual decorative motion. */
+.hero-status .status-dot{position:relative;flex-shrink:0;animation:status-enter 1.25s ease-out 3}
+.hero-status .status-dot.needs-review{background:var(--major)}
+.hero-status .status-dot.checking{animation:status-enter .9s ease-out 3}
+@keyframes status-enter{0%{box-shadow:0 0 0 0 color-mix(in srgb,currentColor 32%,transparent)}70%,100%{box-shadow:0 0 0 7px transparent}}
+.donut-segment{transition:stroke-dasharray .45s cubic-bezier(.2,.75,.3,1),stroke-dashoffset .45s cubic-bezier(.2,.75,.3,1);animation:ring-enter .45s ease-out both}
+@keyframes ring-enter{from{opacity:0}to{opacity:1}}
+.button,.row-approve,.row-ignore,.counter,.project-button,.theme-switch button,.icon-button{transition:background-color .16s ease,border-color .16s ease,color .16s ease,box-shadow .16s ease,transform .16s ease}
+.button:not(:disabled):active,.counter:not(:disabled):active,.icon-button:not(:disabled):active{transform:translateY(1px)}
+button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.project-actions .button{min-height:36px;justify-content:center}
+@media(prefers-reduced-motion:reduce){.hero-status .status-dot,.hero-status .status-dot.checking,.donut-segment{animation:none!important;transition:none!important}}
+/* Read-only dependency root sections and exact-name consent */
+.read-only-group{margin-top:18px}.group-note{padding:12px 20px;color:var(--muted);font-size:13px}.group-note>svg{vertical-align:middle;margin-right:6px}.composer-candidates{max-height:220px;overflow:auto;display:grid;gap:7px;padding:8px 0}.composer-candidates label{overflow-wrap:anywhere}.composer-consent{border-top:1px solid var(--border);padding-top:14px}

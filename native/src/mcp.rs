@@ -58,6 +58,7 @@ struct ReportRequest {
     branch: Option<String>,
     offset: Option<usize>,
     limit: Option<usize>,
+    group: Option<String>,
 }
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -65,6 +66,7 @@ struct PageRequest {
     scan_id: String,
     offset: Option<usize>,
     limit: Option<usize>,
+    group: Option<String>,
 }
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -78,6 +80,16 @@ struct SetupRequest {
     public_npm: bool,
     #[serde(default)]
     allowed_scopes: Vec<String>,
+    #[serde(default)]
+    public_composer_packages: Vec<String>,
+    #[serde(default)]
+    public_yarn_packages: Vec<String>,
+    #[serde(default)]
+    public_bun_packages: Vec<String>,
+    #[serde(default)]
+    public_nuget_packages: Vec<String>,
+    #[serde(default)]
+    public_nested_npm: bool,
     #[serde(default)]
     replace: bool,
     /// preserve, disabled, global-copy or custom. No credentials accepted.
@@ -222,16 +234,77 @@ fn page(
     stored: &StoredScan,
     offset: Option<usize>,
     limit: Option<usize>,
+    group: Option<&str>,
 ) -> NativeResult<Value> {
+    let r = &stored.report;
     let offset = offset.unwrap_or(0);
     let limit = limit.unwrap_or(20);
-    if !(1..=200).contains(&limit) || offset > stored.report.rows.len() {
+    if !(1..=200).contains(&limit) {
         return Err("Invalid pagination".into());
     }
-    let r = &stored.report;
-    let end = offset.saturating_add(limit).min(r.rows.len());
+    let mut groups = Vec::new();
+    if r.root_node {
+        groups.push(json!({"id":"root-node","root":".","ecosystem":r.ecosystem,"framework":r.framework,"summary":r.summary,"complete":r.root_complete(),"reportOnly":r.ecosystem!="npm"}));
+    }
+    for g in &r.composer_reports {
+        groups.push(json!({"id":format!("composer:{}",g.root),"root":g.root,"ecosystem":g.ecosystem,"framework":g.framework,"summary":g.summary,"complete":g.complete,"reportOnly":true}));
+    }
+    for g in &r.nuget_reports {
+        groups.push(json!({"id":format!("nuget:{}",g.root),"root":g.root,"ecosystem":g.ecosystem,"framework":g.framework,"summary":g.summary,"complete":g.complete,"reportOnly":true}));
+    }
+    for g in &r.nested_npm_reports {
+        groups.push(json!({"id":format!("nested-node:{}",g.root),"root":g.root,"ecosystem":g.ecosystem,"framework":g.framework,"summary":g.summary,"complete":g.complete,"reportOnly":true}));
+    }
+    let selected = group
+        .or_else(|| groups.first().and_then(|g| g["id"].as_str()))
+        .ok_or("No report group")?;
+    let selected_meta = groups
+        .iter()
+        .find(|g| g["id"].as_str() == Some(selected))
+        .ok_or("Unknown report group")?;
+    fn sliced<T: serde::Serialize>(
+        rows: &[T],
+        offset: usize,
+        limit: usize,
+    ) -> NativeResult<(Value, Option<usize>)> {
+        if offset > rows.len() {
+            return Err("Invalid pagination".into());
+        }
+        let end = offset.saturating_add(limit).min(rows.len());
+        Ok((
+            serde_json::to_value(&rows[offset..end])?,
+            (end < rows.len()).then_some(end),
+        ))
+    }
+    let (rows, next, warnings) = if selected == "root-node" && r.root_node {
+        let (rows, next) = sliced(&r.rows, offset, limit)?;
+        (rows, next, &r.warnings)
+    } else if let Some(g) = r
+        .composer_reports
+        .iter()
+        .find(|g| format!("composer:{}", g.root) == selected)
+    {
+        let (rows, next) = sliced(&g.rows, offset, limit)?;
+        (rows, next, &g.warnings)
+    } else if let Some(g) = r
+        .nuget_reports
+        .iter()
+        .find(|g| format!("nuget:{}", g.root) == selected)
+    {
+        let (rows, next) = sliced(&g.rows, offset, limit)?;
+        (rows, next, &g.warnings)
+    } else if let Some(g) = r
+        .nested_npm_reports
+        .iter()
+        .find(|g| format!("nested-node:{}", g.root) == selected)
+    {
+        let (rows, next) = sliced(&g.rows, offset, limit)?;
+        (rows, next, &g.warnings)
+    } else {
+        return Err("Unknown report group".into());
+    };
     Ok(
-        json!({"scanId":id,"projectId":r.project.as_ref().map(|b| &b.id),"branch":r.scope.branch,"commit":r.scope.commit,"checkedAtMs":stored.created_at_ms,"framework":r.framework,"ecosystem":r.ecosystem,"mode":r.mode,"complete":r.summary.unchecked==0,"workingTreeDirtyAtScan":r.scope.dirty,"summary":r.summary,"warnings":r.warnings,"rows":&r.rows[offset..end],"nextOffset":(end<r.rows.len()).then_some(end)}),
+        json!({"scanId":id,"projectId":r.project.as_ref().map(|b| &b.id),"branch":r.scope.branch,"commit":r.scope.commit,"checkedAtMs":stored.created_at_ms,"framework":selected_meta["framework"],"ecosystem":selected_meta["ecosystem"],"mode":r.mode,"complete":r.complete(),"groupComplete":selected_meta["complete"],"workingTreeDirtyAtScan":r.scope.dirty,"group":selected,"groups":groups,"summary":selected_meta["summary"],"overallSummary":r.aggregate_counts(),"coverageWarnings":r.coverage_warnings,"warnings":warnings,"rows":rows,"nextOffset":next}),
     )
 }
 #[tool_router(router=tool_router)]
@@ -300,7 +373,7 @@ impl Server {
         })())
     }
     #[tool(
-        description = "Draft setup for a locally authorized path/current workspace. Requires explicitly chosen interval and public npm network permission. No project registration or scheduler mutation until user confirms locally."
+        description = "Draft setup for a locally authorized path/current workspace. Requires reviewed registry choices: root public npm, separately nested npm, exact Packagist, Yarn, Bun, and NuGet public package names. No lookup permission inferred. No project registration or scheduler mutation until user confirms locally."
     )]
     fn draft_project_setup(&self, Parameters(r): Parameters<SetupRequest>) -> Reply {
         reply((|| {
@@ -344,17 +417,22 @@ impl Server {
                     interval_hours: r.interval_hours,
                     public_npm: r.public_npm,
                     allowed_scopes: r.allowed_scopes,
+                    public_composer_packages: r.public_composer_packages,
+                    public_yarn_packages: r.public_yarn_packages,
+                    public_bun_packages: r.public_bun_packages,
+                    public_nuget_packages: r.public_nuget_packages,
+                    public_nested_npm: r.public_nested_npm,
                     notifications,
                     replace: r.replace,
                 },
             )?;
             Ok(
-                json!({"draftId":id,"inspection":d.inspection,"projectId":d.input.id,"automaticCheck":d.automatic_check,"intervalHours":d.interval_hours,"publicNpm":d.input.public_npm,"allowedScopes":d.input.allowed_scopes,"requiresLocalConfirmation":true}),
+                json!({"draftId":id,"inspection":d.inspection,"projectId":d.input.id,"automaticCheck":d.automatic_check,"intervalHours":d.interval_hours,"publicNpm":d.input.public_npm,"allowedScopes":d.input.allowed_scopes,"publicComposerPackages":d.input.public_composer_packages,"publicYarnPackages":d.input.public_yarn_packages,"publicBunPackages":d.input.public_bun_packages,"publicNugetPackages":d.input.public_nuget_packages,"publicNestedNpm":d.input.public_nested_npm,"requiresLocalConfirmation":true}),
             )
         })())
     }
     #[tool(
-        description = "Scan exactly one saved project branch using its existing local registry permissions. No package installation, no edits, no notification sends."
+        description = "Scan exactly one saved project branch using its existing local registry permissions. Returns group summaries and one page; pass group ID to see another ecosystem/root. No package installation, edits or notification sends."
     )]
     fn scan_dependencies(&self, Parameters(r): Parameters<ReportRequest>) -> Reply {
         reply((|| {
@@ -362,7 +440,7 @@ impl Server {
             let (id, s) =
                 project::scan_project_chat(&self.store, &r.project_id, r.branch.as_deref())?;
             self.ensure_scope(s.report.project.as_ref(), &s.report.scope)?;
-            page(&id, &s, r.offset, r.limit)
+            page(&id, &s, r.offset, r.limit, r.group.as_deref())
         })())
     }
     #[tool(
@@ -376,7 +454,7 @@ impl Server {
                 return Ok(json!({"status":"no_cached_report"}));
             };
             self.ensure_scope(l.stored.report.project.as_ref(), &l.stored.report.scope)?;
-            let mut v = page(&l.scan_id, &l.stored, r.offset, r.limit)?;
+            let mut v = page(&l.scan_id, &l.stored, r.offset, r.limit, r.group.as_deref())?;
             v["stale"] = json!(l.stale);
             v["workingTreeDirty"] = json!(l.working_tree_dirty);
             Ok(v)
@@ -398,11 +476,13 @@ impl Server {
             )
         })())
     }
-    #[tool(description = "Read a page of rows from a prior authorized scan by scan ID.")]
+    #[tool(
+        description = "Read a page of rows from a prior authorized scan by scan ID and optional group ID; groups are separately report-only except eligible root npm."
+    )]
     fn get_scan_page(&self, Parameters(r): Parameters<PageRequest>) -> Reply {
         reply((|| {
             let s = self.scan(&r.scan_id)?;
-            page(&r.scan_id, &s, r.offset, r.limit)
+            page(&r.scan_id, &s, r.offset, r.limit, r.group.as_deref())
         })())
     }
     #[tool(

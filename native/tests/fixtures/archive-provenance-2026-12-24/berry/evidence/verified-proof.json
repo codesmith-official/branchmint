@@ -1,0 +1,106 @@
+[
+  {
+    "name": "is-number",
+    "version": "6.0.0",
+    "phase": "baseline",
+    "tar_sha512_sri": "sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==",
+    "tar_sha256": "62589f25115042c4d34863bc8e6ab4790a8920b811949c30e0ebc5733aca66cb",
+    "zip_sha512": "5da4c68401529675c575878d2760d66f18eaef4b014858577f6003daf66488d7fe4eae684b1e8574e3fa1bb447c6c6c56b8491d2b4b3239da2d32e5f6f218008",
+    "lock_cache_key": "10c0",
+    "files": {
+      "package.json": {
+        "sha256": "e8338567d663a42f933a41b3a465b36a9f7c1bd5cbf3ce43b695a806bdcfd38d",
+        "bytes": 1444,
+        "executable": false
+      },
+      "index.js": {
+        "sha256": "b3737d5c585fcc98ef90fbbcce53e69a997c46372411abe56809ace68ac04593",
+        "bytes": 662,
+        "executable": false
+      },
+      "LICENSE": {
+        "sha256": "e70ff771504ba41f2be55de812a017ff46433d7a250c862e38fc419159e44500",
+        "bytes": 1088,
+        "executable": false
+      },
+      "README.md": {
+        "sha256": "5b9d1683ae13d50b0dd70c5d60f0c02a8856cfeaab16d099aaf121350d36579a",
+        "bytes": 5766,
+        "executable": false
+      }
+    },
+    "dirs": [],
+    "status": "exact"
+  },
+  {
+    "name": "is-number",
+    "version": "7.0.0",
+    "phase": "candidate",
+    "tar_sha512_sri": "sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng==",
+    "tar_sha256": "7b75c1057198cf97696909a9bee176c9c5e9bcb5b03bf3ecef2f484defadd51e",
+    "zip_sha512": "b4686d0d3053146095ccd45346461bc8e53b80aeb7671cc52a4de02dbbf7dc0d1d2a986e2fe4ae206984b4d34ef37e8b795ebc4f4295c978373e6575e295d811",
+    "lock_cache_key": "10c0",
+    "files": {
+      "package.json": {
+        "sha256": "51c133f4e41df982aef69027249ff9d7262645029f437d079adc7c83328fb620",
+        "bytes": 1599,
+        "executable": false
+      },
+      "index.js": {
+        "sha256": "04255e482e181687823a95b207802ddd32e746c65dce4c95a5176fc192735960",
+        "bytes": 411,
+        "executable": false
+      },
+      "LICENSE": {
+        "sha256": "35bdd8a44339719441900fb50fbefc5e2dca1ca662cbaed7a687de842c8b70f2",
+        "bytes": 1091,
+        "executable": false
+      },
+      "README.md": {
+        "sha256": "8e676a0587ba350889df0a5fb883aeab26609ee36432e29441f55af3a0cb16ba",
+        "bytes": 6514,
+        "executable": false
+      }
+    },
+    "dirs": [],
+    "status": "exact"
+  },
+  {
+    "name": "escape-string-regexp",
+    "version": "4.0.0",
+    "phase": "baseline",
+    "tar_sha512_sri": "sha512-TtpcNJ3XAzx3Gq8sWRzJaVajRs0uVxA2YAkdb1jm2YkPz4G6egUFAyA3n5vtEIZefPk5Wa4UXbKuS5fKkJWdgA==",
+    "tar_sha256": "4b44a14da6987a3c0585c2ff16b3800425732ff35cad710c65e72d7f8e33b11b",
+    "zip_sha512": "9497d4dd307d845bd7f75180d8188bb17ea8c151c1edbf6b6717c100e104d629dc2dfb687686181b0f4b7d732c7dfdc4d5e7a8ff72de1b0ca283a75bbb3a9cd9",
+    "lock_cache_key": "10c0",
+    "files": {
+      "license": {
+        "sha256": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3",
+        "bytes": 1117,
+        "executable": false
+      },
+      "index.js": {
+        "sha256": "d7170b45e3faf26da2fcb2b4a2fac19af142b44d2ec5ae7760700896749a5886",
+        "bytes": 461,
+        "executable": false
+      },
+      "package.json": {
+        "sha256": "63763f28aefa6c49e6e6599e44b7c9aa5afd6518ae04bcfa534ff3759ad428e8",
+        "bytes": 686,
+        "executable": false
+      },
+      "readme.md": {
+        "sha256": "6c8f2d8a0936f0ec24fb52d64ae2eb7a7037a06ed7d957232d00f022d596812b",
+        "bytes": 1059,
+        "executable": false
+      },
+      "index.d.ts": {
+        "sha256": "a9fd76613c52aa62a036e7d85d6503601ac3aae1444f4765c738567e5f687f4f",
+        "bytes": 467,
+        "executable": false
+      }
+    },
+    "dirs": [],
+    "status": "exact"
+  }
+]

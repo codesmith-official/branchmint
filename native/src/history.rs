@@ -136,15 +136,35 @@ pub fn record(
                 .iter()
                 .filter(|p| p.update_type.as_deref() == Some(kind))
                 .count()
+                + r.composer_reports
+                    .iter()
+                    .chain(r.nuget_reports.iter())
+                    .map(|g| {
+                        g.rows
+                            .iter()
+                            .filter(|p| p.update_type.as_deref() == Some(kind))
+                            .count()
+                    })
+                    .sum::<usize>()
+                + r.nested_npm_reports
+                    .iter()
+                    .map(|g| {
+                        g.rows
+                            .iter()
+                            .filter(|p| p.update_type.as_deref() == Some(kind))
+                            .count()
+                    })
+                    .sum::<usize>()
         };
+        let totals = r.aggregate_counts();
         (
             Some(id.to_owned()),
             Some(r.scope.commit.clone()),
             Some(Metrics {
-                total: r.summary.total,
-                updates: r.summary.updates,
-                actionable: r.summary.actionable,
-                unchecked: r.summary.unchecked,
+                total: totals.total,
+                updates: totals.updates,
+                actionable: totals.actionable,
+                unchecked: totals.unchecked,
                 patch: count("patch"),
                 minor: count("minor"),
                 major: count("major"),

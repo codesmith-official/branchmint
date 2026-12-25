@@ -9,7 +9,15 @@ on:
         type: boolean
         default: false
       pilot_package:
-        description: "Build private native pilot packages for this selected branch"
+        description: "Build native pilot packages for this selected branch"
+        type: boolean
+        default: false
+      universal_package:
+        description: "Build exact four-platform Claude marketplace staging artifact (no publication)"
+        type: boolean
+        default: false
+      attest_public_universal:
+        description: "Opt-in public main only: GitHub build provenance for exact staged files, not OS signing"
         type: boolean
         default: false
 permissions:
@@ -19,36 +27,145 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest, macos-15-intel]
+        include:
+          - os: ubuntu-latest
+            platform: linux-x64
+            arch: X64
+          - os: windows-latest
+            platform: windows-x64
+            arch: X64
+          - os: macos-latest
+            platform: macos-arm64
+            arch: ARM64
+          - os: macos-15-intel
+            platform: macos-x64
+            arch: X64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3 (SHA-256 checkout fix)
         with:
           persist-credentials: false
+      - name: Verify checkout identity and expected native architecture
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+          ACTUAL_ARCH: ${{ runner.arch }}
+        run: python -c "import os,subprocess; assert os.environ['ACTUAL_ARCH']==os.environ['EXPECTED_ARCH']; assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA']"
+      - name: Reject unsupported attestation dispatch
+        if: github.event_name == 'workflow_dispatch' && inputs.attest_public_universal
+        env:
+          PUBLIC_ATTESTATION_ALLOWED: ${{ inputs.universal_package && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/main' }}
+        run: python -c "import os,re,subprocess,sys; sys.exit(0 if os.environ['PUBLIC_ATTESTATION_ALLOWED']=='true' and subprocess.check_output(['git','rev-parse','--show-object-format'],text=True).strip()=='sha1' and re.fullmatch(r'[a-f0-9]{40}',os.environ['GITHUB_SHA']) else 'Attestation requires the distinct canonical reviewed public SHA-1 main repository and exact 40-character commit; private SHA-256 stages cannot be promoted')"
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: '24'
+          node-version: '24.24.0'
           package-manager-cache: false
       - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
       - run: rustup default 1.100.1
       - run: npm ci --ignore-scripts
       - run: npm run sanity
-      # Reuse existing OS runners; main pushes or explicit private pilot dispatch build artifacts.
-      - name: Build native private pilot
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.pilot_package)
+      - name: Universal marketplace structural tests
+        run: python -B -m unittest discover -s test -p "test_*claude_universal.py" -v
+      - name: Universal artifact pipeline structural tests
+        run: python -B -m unittest discover -s test -p "test_ci_universal.py" -v
+      # Main pushes or explicit private candidate dispatch build platform pilots.
+      - name: Build native pilot
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.pilot_package || inputs.universal_package))
         run: node native/check.mjs --release
       - name: Package and test extracted native pilot
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.pilot_package)
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.pilot_package || inputs.universal_package))
         run: python scripts/build-pilot.py
-      - name: Store verified private pilot
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.pilot_package)
+      - name: Record exact build source and artifact inventory for universal assembly
+        if: github.event_name == 'workflow_dispatch' && inputs.universal_package
+        run: python scripts/ci-universal.py receipt --directory dist/ci-pilot --platform ${{ matrix.platform }} --commit ${{ github.sha }} --run-id ${{ github.run_id }} --attempt ${{ github.run_attempt }} --repository-id ${{ github.repository_id }}
+      - name: Store verified native pilot
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.pilot_package || inputs.universal_package))
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: branchmint-pilot-${{ runner.os }}-${{ runner.arch }}
+          name: branchmint-pilot-${{ runner.os }}-${{ runner.arch }}-${{ github.run_attempt }}
           path: dist/ci-pilot/*
           if-no-files-found: error
           retention-days: 7
+
+  universal:
+    if: github.event_name == 'workflow_dispatch' && inputs.universal_package
+    needs: unit
+    # Standard Apple Silicon hosted runner already used by the unit matrix.
+    # Apple's own lipo combines the reviewed Intel + ARM64 thin binaries.
+    runs-on: macos-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Verify exact source checkout
+        run: python -c "import os,subprocess; assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA']"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: branchmint-pilot-*-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/branchmint-pilot-input
+          merge-multiple: false
+          digest-mismatch: error
+      - name: Assemble exact four-platform Claude marketplace (no publication)
+        run: >-
+          python scripts/ci-universal.py assemble
+          --artifact-root "${{ runner.temp }}/branchmint-pilot-input"
+          --scratch "${{ runner.temp }}/branchmint-universal-scratch"
+          --output "${{ runner.temp }}/branchmint-universal-output"
+          --commit ${{ github.sha }} --run-id ${{ github.run_id }}
+          --attempt ${{ github.run_attempt }} --repository-id ${{ github.repository_id }}
+      - name: Store immutable marketplace staging artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: branchmint-claude-marketplace-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/branchmint-universal-output/*
+          if-no-files-found: error
+          retention-days: 7
+
+  attest-public-universal:
+    if: github.event_name == 'workflow_dispatch' && inputs.universal_package && inputs.attest_public_universal && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/main'
+    needs: universal
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Restricted to explicit approved public-source run; no OIDC in PR or
+    # private build jobs and no release, repository or package write access.
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Verify reviewed public source checkout
+        run: python -c "import os,re,subprocess,sys; sys.exit(0 if subprocess.check_output(['git','rev-parse','--show-object-format'],text=True).strip()=='sha1' and re.fullmatch(r'[a-f0-9]{40}',os.environ['GITHUB_SHA']) and subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA'] else 'Public attestation requires the exact reviewed SHA-1 checkout; never truncate a SHA-256 commit')"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: branchmint-claude-marketplace-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/branchmint-universal-download
+          digest-mismatch: error
+      - name: Verify exact assembly artifact and extract byte-identical attestation subjects
+        run: >-
+          python scripts/ci-universal.py verify-final
+          --directory "${{ runner.temp }}/branchmint-universal-download"
+          --subjects "${{ runner.temp }}/branchmint-attestation-subjects"
+          --commit ${{ github.sha }} --run-id ${{ github.run_id }}
+          --attempt ${{ github.run_attempt }} --repository-id ${{ github.repository_id }}
+      - name: Attest exact archive, MCP bundle and native executables (build provenance only)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/branchmint-attestation-subjects/BranchMint-*-claude-marketplace.zip
+            ${{ runner.temp }}/branchmint-attestation-subjects/branchmint.mcpb
+            ${{ runner.temp }}/branchmint-attestation-subjects/branchmint-windows-x64.exe
+            ${{ runner.temp }}/branchmint-attestation-subjects/branchmint-linux-x64
+            ${{ runner.temp }}/branchmint-attestation-subjects/branchmint-macos-universal2
+          push-to-registry: false
+          create-storage-record: false
 
   integration:
     if: github.event_name == 'workflow_dispatch' && inputs.live_fixture

@@ -2,7 +2,7 @@
 
 BranchMint's native engine receives structured intent from the host LLM; it does not hard-code natural-language commands or assume all hosts provide local file access. The same signed local project profile is shared by CLI, portal and MCP.
 
-## Terminal-free local setup (alpha.4)
+## Terminal-free local setup (alpha.2)
 
 Install the verified platform-specific BranchMint marketplace package in Codex through its plugin UI/chat installation flow. The bundle contains the native MCP runtime, Codex manifest and skill; no manual MCP JSON, terminal commands or source build are required. Raw GitHub source is not a native release package.
 
@@ -12,7 +12,7 @@ A projectless chat can open the portal without a draft and select the Git root l
 
 After setup, the Notifications screen opens. Choose Connect for a configured recipient, enter SMTP fields or provider credentials directly in the local browser, and review and save. The Rust vault stores the connection locally; credentials are never given to the model. Saving a connection does not verify SMTP delivery or authorize sending. The optional Send test email button reviews one exact recipient and sends a fixed connection-test message independently of dependency reports, with a durable one-test-per-credential receipt; no automatic retry on uncertain outcomes. Incomplete scans suppress update emails. pnpm v9 resolves the exact root importer and can compare public package versions after explicit package-name or scope consent; for now pnpm is report-only, and integrity-only lock provenance is not eligible for automatic delivery or package approvals.
 
-The alpha remains under validation; see [current release verification](RELEASE-READINESS.md). Manual CLI remains an optional advanced fallback, not the recommended onboarding path.
+The private pilot remains under validation. Manual CLI remains an optional advanced fallback, not the recommended onboarding path.
 
 ## Discover commands in Codex
 
@@ -27,7 +27,7 @@ The plugin includes the following explicit workflow skills. In Codex desktop, ty
 - `branchmint-plan`: draft selected dependency updates; separate local approval required.
 - `branchmint-notifications`: open the local notification settings.
 
-If newly packaged skills do not appear, refresh the configured marketplace or install the new native package and restart the desktop app. Plugin release updates are distinct from project dependency updates. A locally staged package is not a remotely managed release feed; do not assume automatic upgrade or release notifications. Codex supports marketplace refresh and Git-/npm-backed marketplace sources for private distribution, subject to host support and authentication. See the [official packaging guide](https://developers.openai.com/plugins/build/plugins) and [desktop command reference](https://learn.chatgpt.com/docs/reference/slash-commands).
+If newly packaged skills do not appear, refresh the configured marketplace or install the new native package and restart the desktop app. Plugin release updates are distinct from project dependency updates. For an explicit plugin-version request, open the local dashboard and direct the user to Settings > BranchMint plugin updates. The person enables permission and clicks Check for plugin updates, or separately opts in to daily/weekly checks using the already-running local background checker. One unread version notice is shown locally until dismissed. No chat/MCP tool performs the network check, starts a service or installs anything. Results show public HTTPS metadata only, not a verified signature. A locally staged package is not a remotely managed release feed; do not assume automatic upgrade or release notifications. Codex supports marketplace refresh and Git-/npm-backed marketplace sources for private distribution, subject to host support and authentication. See the [official packaging guide](https://developers.openai.com/plugins/build/plugins) and [desktop command reference](https://learn.chatgpt.com/docs/reference/slash-commands).
 ## Current repository and branch
 
 - English: "Configure BranchMint for this repo and this branch", "Show updates for the current branch".
@@ -42,7 +42,7 @@ Resolve these expressions as references to the user's current workspace, NOT a g
 Example: "Configure this repo and this branch; check every 3 hours; copy global notification settings."
 
 1. Resolve and show the exact local Git root and branch. Identify an existing registered profile if there is one.
-2. Use the detected unambiguous scope and open the local review. Propose manual, public lookup off and notifications off; the user can opt in to interval, lookup scope and notifications in the portal. Ask in chat only for a genuinely ambiguous repository or branch.
+2. Ask only for missing choices: automatic check on/off, interval 1/3/6/12/24/168h, and independent notification settings (none, project-specific, or global copy).
 3. Present a locally reviewable configuration draft, including registry lookup permission and scoped packages.
 4. Save only after the user explicitly approves the exact configuration. The local browser portal is the default confirmation surface; general model tool calls are not approval. Do not send real notification messages or install OS services merely by saving configuration.
 

@@ -1,6 +1,6 @@
 {
   "name": "branchmint",
-  "version": "0.1.0-alpha.4",
+  "version": "0.1.0-alpha.6",
   "private": true,
   "description": "BranchMint by CodeSmith \u2014 branch-aware dependency updates with explicit approvals and compatibility validation (development alpha).",
   "type": "module",
@@ -11,7 +11,7 @@
     "branchmint": "./src/cli.mjs"
   },
   "scripts": {
-    "test": "node --test",
+    "test": "node scripts/test.mjs",
     "cli": "node src/cli.mjs",
     "mcp": "node src/mcp.mjs",
     "test:integration": "node --test integration/live.mjs",

@@ -226,7 +226,7 @@ pub fn observe_scan(store: &Store, scan_id: &str) -> Result<Observe> {
             None,
         ));
     }
-    if r.mode != "committed" || r.registry != "public-npm" || r.summary.unchecked != 0 {
+    if r.mode != "committed" || r.registry != "public-npm" || !r.root_complete() {
         return Ok(observe_result(
             "skipped",
             Some("not a complete committed public scan"),
@@ -238,7 +238,7 @@ pub fn observe_scan(store: &Store, scan_id: &str) -> Result<Observe> {
     let latest = project::latest_report(store, &binding.id, Some(&r.scope.branch))?;
     if latest
         .as_ref()
-        .is_none_or(|l| l.scan_id != scan_id || l.stale || !l.complete)
+        .is_none_or(|l| l.scan_id != scan_id || l.stale || !l.stored.report.root_complete())
         || !repository::notification_fresh(&r.scope)
     {
         return Ok(observe_result(
@@ -468,7 +468,8 @@ pub fn eligible_groups(store: &Store, id: &str) -> Result<(Profile, Vec<Group>, 
                 continue;
             };
             let latest = project::latest_report(store, id, Some(&event.branch))?;
-            let Some(latest) = latest.filter(|l| !l.stale && l.complete && l.scan_id == cp.scan_id)
+            let Some(latest) = latest
+                .filter(|l| !l.stale && l.stored.report.root_complete() && l.scan_id == cp.scan_id)
             else {
                 skipped += 1;
                 continue;
@@ -695,6 +696,11 @@ mod tests {
             branches: vec!["main".into()],
             public_npm: true,
             allowed_scopes: vec![],
+            public_composer_packages: vec![],
+            public_yarn_packages: vec![],
+            public_bun_packages: vec![],
+            public_nuget_packages: vec![],
+            public_nested_npm: false,
             notifications: Some(ProjectNotifications {
                 source: "custom".into(),
                 settings,

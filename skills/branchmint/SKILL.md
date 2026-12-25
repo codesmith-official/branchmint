@@ -20,6 +20,8 @@ If the host's command picker is unavailable, the following exact bare command na
 - plan: branchmint-plan / "selected package mate plan banaav" / "પસંદ કરેલા packages માટે plan બનાવો" -> create_update_plan only after exact targets are selected; local review.
 - notifications: branchmint-notifications / "email settings kholo" / "email settings ખોલો" -> open_branchmint with directions to Notifications; never send a test from chat.
 
+If the user explicitly asks to update BranchMint itself, its version or a new plugin release, distinguish this from dependency scans. Open the local dashboard and direct them to Settings > BranchMint plugin updates. The person enables the permission and clicks Check for plugin updates, or separately selects daily/weekly automatic checks with the already running local background checker. Never perform the network check, grant periodic consent, start a service or install/upgrade software from chat; metadata is not signature-verified.
+
 For a fresh scan, state the branch/commit, checked vs unchecked counts and timestamp. If permission is missing, link to the local review once and explain that saved permission is reused. Never present a partial scan as all current. Clearly distinguish locked (resolved), wanted (highest within declared range), latest (registry tag) and recommended (candidate not authorization). If a package manager or provenance is unsupported, report-only rows remain read-only.
 
 The local Rust engine is authoritative. Use its MCP tools, not guessed version numbers or shell package updates.

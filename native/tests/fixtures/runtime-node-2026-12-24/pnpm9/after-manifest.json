@@ -1,0 +1,13 @@
+{
+  "name": "branchmint-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "pnpm@9.15.9",
+  "dependencies": {
+    "is-number": "7.0.0",
+    "escape-string-regexp": "4.0.0"
+  },
+  "scripts": {
+    "test": "node -e \"const assert=require('node:assert/strict');assert.equal(require('is-number')('42'),true);assert.equal(typeof require('escape-string-regexp'),'function')\""
+  }
+}

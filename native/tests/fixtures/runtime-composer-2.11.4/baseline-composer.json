@@ -1,0 +1,11 @@
+{
+  "name": "fixture/psr-public-comparison",
+  "description": "Synthetic test using exact official public PSR metadata",
+  "type": "project",
+  "license": "MIT",
+  "require": {
+    "php": "^8.4",
+    "psr/log": "3.0.0",
+    "psr/container": "2.0.2"
+  }
+}

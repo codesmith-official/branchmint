@@ -32,9 +32,17 @@ test('package builder rejects checksum mismatch and emits only allowlisted asset
   // Every user-facing skill must survive the explicit release allowlist.
   const commands=['help','dashboard','setup','scan','report','history','plan','notifications'].map(command=>'branchmint-'+command);
   for(const stage of [out,partial]) {
+    const c=JSON.parse(fs.readFileSync(path.join(stage,'.claude-plugin','marketplace.json'),'utf8'));
+    assert.equal(c.name,'codesmith');assert.deepEqual(c.owner,{name:'CodeSmith'});
+    assert.deepEqual(c.plugins,[{name:'branchmint',source:'./',description:'Local-first branch-aware dependency maintenance',version:manifest.version}]);
     const branding=JSON.parse(fs.readFileSync(path.join(stage,'.codex-plugin','plugin.json'),'utf8')).interface;
     for(const key of ['logo','composerIcon']) {assert.equal(branding[key],'./assets/branchmint-logo.svg');assert.deepEqual(fs.readFileSync(path.join(stage,branding[key])),fs.readFileSync(path.join(root,branding[key])));}
     assert.deepEqual(fs.readFileSync(path.join(stage,'assets','branchmint-logo.png')),fs.readFileSync(path.join(root,'assets','branchmint-logo.png')));
+    const claudeManifest=JSON.parse(fs.readFileSync(path.join(stage,'.claude-plugin','plugin.json'),'utf8'));
+    assert.equal(claudeManifest.icon,'./assets/branchmint-logo.png');
+    const icon=fs.readFileSync(path.join(stage,claudeManifest.icon));
+    assert.equal(hash(icon),'28ee81d9d710e6fb197780b05d35fb46eb73d6cd0574ef98bc6ba5f345fd86e2');
+    assert.equal(icon.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.equal(icon.readUInt32BE(16),512);assert.equal(icon.readUInt32BE(20),512);
     assert.deepEqual(fs.readdirSync(path.join(stage,'skills')).sort(),['branchmint',...commands].sort());
     for(const skill of commands){
       const source=path.join(stage,'skills',skill);
@@ -42,7 +50,7 @@ test('package builder rejects checksum mismatch and emits only allowlisted asset
       assert(fs.readFileSync(path.join(source,'agents','openai.yaml'),'utf8').includes('allow_implicit_invocation: false'));
     }
   }
-  assert(fs.existsSync(path.join(partial,'.claude-plugin','marketplace.json')));assert(fs.existsSync(path.join(partial,'docs','assets','workflow.gif')));
+  assert(fs.existsSync(path.join(partial,'docs','SIGNED-RELEASE-DESIGN.md')));assert(fs.existsSync(path.join(partial,'docs','PROVENANCE-DESIGN.md')));assert(fs.existsSync(path.join(partial,'docs','COMPOSER-REPORT-DESIGN.md')));assert(fs.existsSync(path.join(partial,'docs','YARN-BUN-REPORT-DESIGN.md')));assert(fs.existsSync(path.join(partial,'docs','NUGET-REPORTS.md')));assert(fs.existsSync(path.join(partial,'docs','UNIVERSAL-CLAUDE-MARKETPLACE.md')));assert(fs.existsSync(path.join(partial,'.claude-plugin','marketplace.json')));assert(fs.existsSync(path.join(partial,'docs','assets','workflow.gif')));
  }finally{
   // Delete only the disposable fixture directories we created, never caller paths.
   for(const [target,parent,prefix] of [[tmp,fs.realpathSync(os.tmpdir()),'branchmint-pack-fixture-'],[out,dist,'package-fixture-'],[partial,dist,'package-fixture-']]){
@@ -50,5 +58,74 @@ test('package builder rejects checksum mismatch and emits only allowlisted asset
    const real=fs.realpathSync(target),base=fs.realpathSync(parent);
    assert.equal(path.dirname(real),base);assert(path.basename(real).startsWith(prefix));fs.rmSync(real,{recursive:true,force:false});
   }
+ }
+});
+
+test('a previously pinned public remote catalog builds a self-contained exact-version platform archive',()=>{
+ const temp=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'branchmint-pack-catalog-fixture-'));
+ const fixture=path.join(temp,'source'),input=path.join(temp,'trusted'),generated=path.join(temp,'generated');
+ fs.mkdirSync(fixture);fs.mkdirSync(input);fs.mkdirSync(generated);
+ try{
+  // Copy only files the separate source fixture needs, never the actual source
+  // catalog or live installed plugin. The builder's root is its own script path.
+  for(const name of ['scripts','skills','docs','assets','.claude-plugin','.codex-plugin','.agents','apps/portal/dist','apps/portal/package.json','package.json','plugin.json','mcp.json','.mcp.json','README.md','LICENSE','THIRD-PARTY-NOTICES.md','SECURITY.md']){
+   const src=path.join(root,name),target=path.join(fixture,name);
+   if(!fs.existsSync(src))continue;
+   fs.mkdirSync(path.dirname(target),{recursive:true});
+   fs.cpSync(src,target,{recursive:fs.lstatSync(src).isDirectory()});
+  }
+  const own=JSON.parse(fs.readFileSync(path.join(fixture,'.claude-plugin','plugin.json'),'utf8'));
+  const fixtureCatalog=path.join(fixture,'.claude-plugin','marketplace.json');
+  const actualCatalog=path.join(root,'.claude-plugin','marketplace.json');
+  const original=fs.readFileSync(actualCatalog);
+  const built=spawnSync('python',[path.join(fixture,'scripts','package-claude-universal.py'),'catalog','--distribution-ref','distribution/claude-v0.1.0-alpha.3','--distribution-commit','b'.repeat(40),'--output',path.join(generated,'marketplace.json')],{cwd:fixture,encoding:'utf8',windowsHide:true,env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
+  assert.equal(built.status,0,built.stderr||built.error?.message);
+  const pinned=JSON.parse(fs.readFileSync(path.join(generated,'marketplace.json'),'utf8'));
+  assert.equal(pinned.plugins[0].source.source,'git-subdir');
+  assert.equal(pinned.plugins[0].version,'0.1.0-alpha.3');
+  const name=names[0],bytes=Buffer.from('synthetic NOT EXECUTABLE catalog fixture');
+  fs.writeFileSync(path.join(input,name),bytes);fs.writeFileSync(path.join(input,name+'.sha256'),hash(bytes)+'\n');
+  const invoke=(label,catalog)=>{
+   fs.writeFileSync(fixtureCatalog,JSON.stringify(catalog,null,2)+'\n');
+   return spawnSync(process.execPath,[path.join(fixture,'scripts','package-release.mjs'),input,'dist/'+label,'--platform','windows-x64'],{cwd:fixture,encoding:'utf8',windowsHide:true});
+  };
+  const okay=invoke('pinned-stage',pinned);assert.equal(okay.status,0,okay.stderr);
+  const stage=path.join(fixture,'dist','pinned-stage');
+  const generatedCatalog=JSON.parse(fs.readFileSync(path.join(stage,'.claude-plugin','marketplace.json'),'utf8'));
+  assert.deepEqual(generatedCatalog.plugins,[{name:'branchmint',source:'./',description:'Local-first branch-aware dependency maintenance',version:own.version}]);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(stage,'.mcp.json'),'utf8')).mcpServers.branchmint.command,'${CLAUDE_PLUGIN_ROOT}/bin/'+name);
+  assert.deepEqual(fs.readFileSync(path.join(stage,'bin',name)),bytes);
+  assert.deepEqual(JSON.parse(fs.readFileSync(fixtureCatalog,'utf8')),pinned);
+  assert.deepEqual(fs.readFileSync(actualCatalog),original);
+  const bad=(label,mutate)=>{
+    const wrong=structuredClone(pinned);mutate(wrong);
+    const result=invoke(label,wrong);assert.notEqual(result.status,0,result.stdout);
+    assert.equal(fs.existsSync(path.join(fixture,'dist',label)),false);
+  };
+  bad('bad-sha',c=>c.plugins[0].source.sha='b'.repeat(39));
+  bad('bad-source',c=>c.plugins[0].source.url='https://github.com/example/unrelated.git');
+  bad('bad-path',c=>c.plugins[0].source.path='../plugins/branchmint');
+  bad('bad-ref',c=>c.plugins[0].source.ref='distribution/claude-v0.1.0-alpha..3');
+  bad('bad-version',c=>c.plugins[0].version='0.1.0-alpha.2');
+  bad('wrong-local-version',c=>{c.plugins[0].source='./';c.plugins[0].version='0.1.0-alpha.3'});
+  bad('extra-plugin',c=>c.plugins.push({...c.plugins[0]}));
+  // Older catalog generators omitted version; a reviewed pin may omit it or include its exact older release version.
+  const omittedVersion=structuredClone(pinned);delete omittedVersion.plugins[0].version;
+  assert.equal(invoke('pinned-unversioned-stage',omittedVersion).status,0);
+  const oldVersion=structuredClone(pinned);oldVersion.plugins[0].version='0.1.0-alpha.3';
+  assert.equal(invoke('pinned-versioned-stage',oldVersion).status,0);
+  const fixtureManifest=path.join(fixture,'.claude-plugin','plugin.json'),png=path.join(fixture,'assets','branchmint-logo.png');
+  const savedManifest=fs.readFileSync(fixtureManifest),savedPng=fs.readFileSync(png);
+  const badIcon=(label)=>{const run=invoke(label,pinned);assert.notEqual(run.status,0,run.stdout);assert.equal(fs.existsSync(path.join(fixture,'dist',label)),false);};
+  const missing={...own};delete missing.icon;fs.writeFileSync(fixtureManifest,JSON.stringify(missing));badIcon('missing-icon-metadata');
+  fs.writeFileSync(fixtureManifest,JSON.stringify({...own,icon:'../outside.png'}));badIcon('wrong-icon-path');
+  fs.writeFileSync(fixtureManifest,savedManifest);
+  fs.unlinkSync(png);badIcon('missing-icon-png');fs.writeFileSync(png,savedPng);
+  const corrupt=Buffer.from(savedPng);corrupt[100]^=1;fs.writeFileSync(png,corrupt);badIcon('corrupt-icon-png');
+  fs.writeFileSync(png,savedPng);assert.equal(invoke('reviewed-icon-png',pinned).status,0);
+ }finally{
+  const real=fs.realpathSync(temp),base=fs.realpathSync(os.tmpdir());
+  assert.equal(path.dirname(real),base);assert(path.basename(real).startsWith('branchmint-pack-catalog-fixture-'));
+  fs.rmSync(real,{recursive:true,force:false});
  }
 });

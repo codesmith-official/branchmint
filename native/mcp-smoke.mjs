@@ -27,6 +27,35 @@ try {
  assert.equal(scan.branch,'feature');
  assert.equal(scan.complete,false);
  assert.equal(scan.rows.length,1);
+ assert.equal(scan.group,'root-node');
+ assert.equal(scan.summary.total,2);
+ assert.equal(scan.overallSummary.total,9);
+ assert.deepEqual(scan.groups.map(g=>g.id).sort(),['root-node','composer:.','nested-node:frontend','nested-node:yarn','nested-node:bun','nested-node:pnpm','nuget:dotnet/App.csproj'].sort());
+ assert.ok(scan.groups.filter(g=>g.id!=='root-node').every(g=>g.reportOnly));
+ const php=await call('get_scan_page',{scanId:scan.scanId,group:'composer:.',offset:0,limit:1});
+ assert.equal(php.rows[0].name,'laravel/framework');
+ assert.equal(php.rows[0].locked,'v11.1.0');
+ assert.equal(php.rows[0].latest,null);
+ assert.equal(php.rows[0].actionable,false);
+ assert.equal(php.groupComplete,false);
+ const nested=await call('get_scan_page',{scanId:scan.scanId,group:'nested-node:frontend',offset:0,limit:1});
+ assert.equal(nested.rows[0].locked,'6.0.0');
+ assert.equal(nested.rows[0].actionable,false);
+ assert.equal(nested.groupComplete,false);
+ const dot=await call('get_scan_page',{scanId:scan.scanId,group:'nuget:dotnet/App.csproj',offset:0,limit:1});
+  assert.equal(dot.rows[0].locked,'1.0.0');
+  assert.equal(dot.rows[0].actionable,false);
+  assert.equal(dot.rows[0].latest,null);
+  for(const manager of ['yarn','bun','pnpm']){
+    const page=await call('get_scan_page',{scanId:scan.scanId,group:`nested-node:${manager}`,offset:0,limit:1});
+    assert.equal(page.rows[0].locked,'6.0.0');
+    assert.equal(page.rows[0].actionable,false);
+    assert.equal(page.rows[0].latest,null);
+  }
+ await call('get_scan_page',{scanId:scan.scanId,group:'unknown'},true);
+ await call('create_update_plan',{scanId:scan.scanId,selections:[{id:php.rows[0].id,target:'v12.0.0'}]},true);
+ await call('create_update_plan',{scanId:scan.scanId,selections:[{id:nested.rows[0].id,target:'7.0.0'}]},true);
+ await call('create_update_plan',{scanId:scan.scanId,selections:[{id:dot.rows[0].id,target:'1.1.0'}]},true);
  const next=await call('get_scan_page',{scanId:scan.scanId,offset:1,limit:1});
  assert.equal(next.rows.length,1);
  assert.equal(next.nextOffset,null);

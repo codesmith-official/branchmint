@@ -1,14 +1,16 @@
-# Security and vulnerability reporting guidance
+# Security and disclosure policy (draft; owner review required)
 
-BranchMint uses local-first controls: exact selected repository and branch, explicit approval before dependency changes, loopback-only authenticated portal, bounded authorized registry lookups, separately authorized notifications, and local OS credential vault storage. These are design controls, not proof against every vulnerability. Project commands run in a disposable snapshot, not a hardened security sandbox.
+BranchMint uses a local-first architecture: exact branch and repository scope, explicit approval before any dependency change, loopback-only authenticated portal, bounded registry lookups after permission, separately authorized notifications, and OS credential vault storage. These are design controls, not a guarantee against every vulnerability.
 
-For ordinary issues, use the project's issue tracker and provide only a minimal synthetic example, platform/version, expected behavior, observed behavior and sanitized logs. Do not post passwords, tokens, customer source, private repo paths, provider credentials, report contents or exploit details publicly.
+Before publication enable a private vulnerability-reporting channel (e.g. GitHub private vulnerability reporting) and verify that maintainers receive it. Do not ask reporters to post secrets, tokens, customer source, full private paths or private project logs in public issues. Request minimal reproduction with synthetic projects, platform/version, expected and observed behavior, and redacted relevant output. Agree affected release support and response expectations before publishing SECURITY.md. Do not claim a contact or response commitment before verifying it.
 
-For a potential security vulnerability, **use GitHub's private vulnerability reporting option in the repository Security tab if it is enabled**. If no private option is available, do not post sensitive details in a public issue. A verified private reporting contact and maintainer response commitment remain release-readiness gates. No response-time or security-support guarantee is made.
+## Attribution and distribution checklist
 
-## Before public distribution
+- Owner chose MIT on 2026-12-24 for BranchMint original code; confirm rights in included artwork and docs before publication.
+- Inventory exact Cargo/npm lockfiles and packaged binaries/JS/assets, including their transitive dependency licenses and any native/system runtime obligations.
+- Audit bundled fonts, generated assets, icons and screenshots for provenance and redistribution permissions. A dependency manifest's license field alone does not replace the required copyright notices and license texts.
+- Produce version-specific THIRD-PARTY-NOTICES and SBOM; review any missing or incompatible terms and replace/problematically licensed files before release.
+- Scan release build, archives, all intended Git refs and history for credentials and private data. Independent automated scanning and review are separate gates from source unit tests.
+- Verify signed artifact release, key custody, uninstall/rollback, checksums and exact license notices in extracted archives on supported platforms.
 
-- Review independent automated credential scanning and the release content; do not infer absence of all secrets from targeted patterns.
-- Review the included exact locked Cargo archive license/notice supplement, npm runtime inventory and generated asset provenance. Original source is MIT; notices are an inventory, not a legal certification. Reassess if new dependencies, bundled OS libraries or unsupported targets are distributed.
-- Verify signed artifacts/metadata, key custody, upgrade/rollback/uninstall and supported platform host acceptance.
-- Confirm the private vulnerability reporting mechanism and maintainer access.
+No public release, contact, signing or visibility changes are enacted by this draft.

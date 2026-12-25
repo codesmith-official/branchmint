@@ -1,7 +1,5 @@
 # Notification engine — local outbox and dry-run previews
 
-> Historical development checkpoints; implementation details and test counts describe those stages. For current Alpha.4 end-user behavior and support, see [User guide](USER-GUIDE.md) and [Release verification](RELEASE-READINESS.md).
-
 The initial milestone added event generation and provider-shaped previews. Automatic sends are disabled by default; separately authorized interactive and automatic delivery commands are described below. No live recipient or real credentials were used in development verification.
 
 ## Event lifecycle

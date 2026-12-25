@@ -309,6 +309,12 @@ pub fn diff(store: &Store, id: &str) -> Result<Vec<ReviewedChange>> {
 }
 pub fn validate(store: &Store, id: &str, confirmation: &str) -> Result<(String, RepairResult)> {
     let (c, p, run, m, l) = reviewed(store, id)?;
+    let _project = p
+        .project
+        .as_ref()
+        .map(|binding| store.operation_lease("projects", &binding.id))
+        .transpose()?;
+    approval::check_fresh(store, &p)?;
     if confirmation != format!("VALIDATE REPAIR {}", &id[..12]) {
         return Err(
             "Repair validation requires explicit reviewed diff and trusted-check confirmation"

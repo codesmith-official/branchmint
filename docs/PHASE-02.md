@@ -1,7 +1,5 @@
 # Phase 02 — Engine hardening
 
-> Historical development checkpoints; implementation details and test counts describe those stages. For current Alpha.4 end-user behavior and support, see [User guide](USER-GUIDE.md) and [Release verification](RELEASE-READINESS.md).
-
 The product remains a private alpha. Phase 02 is incremental; completion is contingent on the verification gates below.
 
 ## Checkpoint 02A: fail-closed engine and pre-push sanity

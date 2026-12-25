@@ -18,8 +18,8 @@ version = json.loads((root / ".claude-plugin/plugin.json").read_text())["version
 manifests = ["package.json", "plugin.json", ".codex-plugin/plugin.json", "apps/portal/package.json"]
 if any(version != json.loads((root / f).read_text())["version"] for f in manifests):
     raise SystemExit("Version mismatch")
-if version != json.loads((root / ".claude-plugin/marketplace.json").read_text())["plugins"][0]["version"]:
-    raise SystemExit("Marketplace version mismatch")
+# The source default catalog may independently point to a previously published
+# distribution. package-release validates it and emits a self-contained catalog.
 
 label = f"BranchMint-{version}-{platform}"
 dist = root / "dist"
@@ -40,6 +40,11 @@ if actual_version != "BranchMint " + version:
     raise SystemExit("Native executable version mismatch; rebuild before packaging")
 checksum(binary)
 run("node", "scripts/package-release.mjs", trusted, stage, "--platform", platform)
+catalog = json.loads((stage / ".claude-plugin/marketplace.json").read_text())
+if (catalog.get("name") != "codesmith" or catalog.get("owner") != {"name": "CodeSmith"}
+        or catalog.get("plugins") != [{"name": "branchmint", "source": "./",
+            "description": "Local-first branch-aware dependency maintenance", "version": version}]):
+    raise SystemExit("Staged archive marketplace must select its own exact native plugin")
 archive = output / (label + (".zip" if ext else ".tar.gz"))
 if ext:
     with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:

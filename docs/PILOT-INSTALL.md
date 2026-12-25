@@ -1,48 +1,85 @@
-# Installation, update, uninstall and troubleshooting
+# BranchMint private pilot installation
 
-## Claude Code: direct Git marketplace install
+This package is an alpha for a trusted disposable test repository. It contains compiled Rust and React assets, not a runtime Node workspace. Do not enable real provider delivery or OS startup during the first trial.
 
-Use a current supported Claude Code host on a machine with Git. Select your architecture first. The commands below register the platform-native package rather than the source-only default branch.
+## Windows x64 private pilot
 
-| Platform | Marketplace add |
-|---|---|
-| Windows x64 | `/plugin marketplace add codesmith-official/branchmint#pilot/alpha4-windows-x64` |
-| Ubuntu Linux x64 | `/plugin marketplace add codesmith-official/branchmint#pilot/alpha4-linux-x64` |
-| Intel Mac x64 | `/plugin marketplace add codesmith-official/branchmint#pilot/alpha4-macos-x64` |
-| Apple Silicon Mac ARM64 | `/plugin marketplace add codesmith-official/branchmint#pilot/alpha4-macos-arm64` |
+1. Extract the complete ZIP into a stable folder. Keep the bin, scripts, and apps directories together.
+2. Ensure Git for Windows is installed. The native executable does not need Rust/Cargo or Node to scan or show the portal. Actual npm upgrades and project tests need the project's own Node/npm.
+3. From Git Bash in the extracted package, run:
 
-Then type `/plugin install branchmint@codesmith` inside Claude Code and reload if prompted. On supported recent Claude Code releases, the combined command is also available: `/plugin install branchmint --marketplace codesmith-official/branchmint#pilot/alpha4-linux-x64` (Linux x64 example). These are native host commands, not a separate terminal configuration process. The host may ask you to approve installation; do not bypass it.
+```bash
+bash scripts/branchmint-native.sh --version
+bash scripts/launch-portal.sh
+```
 
-Each platform branch contains the native executable, local React portal, manifest and nine skills. No Rust/Cargo or Node runtime needed for ordinary scans. Your own Git/npm project operations still use their tools. Windows x64 imports system DLLs and VCRUNTIME140/UCRT; a clean Windows machine lacking the official Microsoft Visual C++ runtime will need the approved OS prerequisite. Ubuntu x64 imports system OpenSSL 3 (libssl.so.3/libcrypto.so.3), libc/libgcc and ELF loader; highest GLIBC symbol version marker is 2.39, so older distributions may not run this binary. Intel macOS and Apple Silicon load normal OS Security/CoreFoundation/iconv/libSystem libraries. These are externally installed OS libraries, not bundled by BranchMint. Do not silently install dependencies. These are unsigned alpha packages; see the [verification matrix](RELEASE-READINESS.md) and [host limits](DISTRIBUTION.md). Source-only main has no binary. Apple Silicon is now available as a separately verified ARM64 package. Linux ARM and Windows ARM packages are not available for this candidate.
+Open the printed local URL only on the same PC; keep its session token private. The launcher validates the bundled binary checksum. This pilot is locally built and checksum-verified, **not a signed public release**.
 
-Open a trusted repository coding session and ask "Open BranchMint." Use the opened local browser or returned loopback link. Review the exact scope and permissions before any scan. No setup email or package installation occurs implicitly.
+## Codex local plugin marketplace (alpha.2)
 
-## Other hosts
+The verified platform-specific ZIP now includes the Codex marketplace and plugin manifest, portable MCP configuration and native runtime. Extract to a stable path, add the extracted package as a local marketplace from Codex's plugin manager, then install BranchMint. The marketplace can also be registered through a chat installation request where the host supports it. No manual MCP settings are required. Use the matching bundled release; a source-only GitHub checkout does not contain compiled binaries.
 
-**Codex:** platform-specific packages carry a native Codex marketplace/plugin manifest, logo and MCP executable path. Existing Windows Alpha.3 actual chat/dashboard launch and Alpha.4 extracted SDK smoke passed; the actual Alpha.4 plugin install and visual picker/logo need attended verification. Use only the host's supported marketplace controls; a source-only Git checkout cannot run the native server. Do not paste arbitrary MCP terminal configuration or grant broad filesystem permissions to work around a missing plugin.
+Ask “Open BranchMint and configure this repo.” The local portal opens automatically and the chat returns its loopback link. Use the default browser tab opened by BranchMint for local authentication and review. The chat link itself cannot authorize portal API calls. Select the repository and exact branch, review and save. Configure the recipient's SMTP credentials in the Notifications screen, not chat. A host workspace recognizes the same locally approved project while the session remains open. If starting in a projectless chat, choose the repository in the portal and then open a repository-scoped coding chat for MCP report requests.
 
-**Claude Desktop Chat:** an unsigned native MCPB candidate was schema-validated and exercised via the official SDK on supported packaged runners. Interactive Desktop installation is not verified and no MCPB release download is advertised here. Do not assume a Claude Code marketplace plugin is the same as a Desktop Chat extension.
+Codex host permissions and plugin-install consent remain intact. Browser confirmation replaces typing terminal confirmation phrases; it does not make automated approvals or real sends permissible. Cross-platform packaging and actual host acceptance remain distinct gates.
 
-**Other local MCP clients:** compatibility varies. Use an explicitly reviewed stdio configuration and the correct native binary, authorized workspace and project. See [source CLI guide](SOURCE-ALPHA-GUIDE.md). Ordinary browser or mobile chat cannot access local files automatically.
+## Actual Claude Code local marketplace
 
-## Updating or uninstalling
+For the Alpha.6 candidate use the verified archive matching your OS and CPU. The office Linux x64 archive is `BranchMint-0.1.0-alpha.6-linux-x64.tar.gz` with a matching SHA-256 sidecar only after the new native build passes. Compare the archive digest with the independently reviewed candidate record, extract into a stable local directory, and keep its folder layout. A checksum checks bytes, not publisher identity.
 
-There is no automatic BranchMint release-update alert or signature-verified auto-updater. Versioned marketplace refs represent a selected platform candidate. Source pushes do not update a prior installation. When a newer verified matching package is released, review its release notes and use the host's standard plugin/marketplace update or installation controls, switching to the new approved versioned ref if necessary. Do not auto-replace executables or migrate state without review; check displayed version and reopen only if the host asks.
+In Claude Code 2.1.275 or newer:
 
-For Claude Code, use the normal `/plugin uninstall branchmint@codesmith` or plugin manager uninstall flow. Remove its marketplace entry only if no other installed plugin needs it. Uninstalling a host plugin does not necessarily remove local project state, credentials, history or the background worker. Before removing the native app, turn off scheduled checks and use the local dashboard's explicit approved worker removal and notification revocation controls, if previously enabled. Review backups and your OS credential vault separately; never blindly delete project repositories. See the official [Claude Code plugin docs](https://code.claude.com/docs/en/plugins/install) for current host syntax and managed account limitations.
+```text
+/plugin install branchmint --marketplace /absolute/path/to/extracted/branchmint-candidate
+```
 
-## Troubleshooting
+Or run `claude plugin install branchmint --marketplace /absolute/path/to/extracted/branchmint-candidate` from its terminal CLI. For older compatible hosts, use two commands:
 
-| Symptom | What to do |
-|---|---|
-| Marketplace inaccessible | Verify repository access and network/Git authentication; the host may be organization managed. Do not expose tokens in source or chat. |
-| Marketplace added but no native MCP | Ensure the platform ref, not source-only main, was selected. Confirm required system libraries are present. Confirm the OS/architecture and installed version; reload per host. A missing binary is not a request to install a compiler. |
-| Skill list or picker not visible | Confirm BranchMint is enabled. Reload per host, then type "BranchMint help". Natural language and visible picker entries depend on the host. |
-| Local link inaccessible | Open on the same machine that runs the plugin. Use the browser tab BranchMint opened and keep the token private; phone/LAN access is not implemented. |
-| No project or several branches | Open the trusted repo coding session; review exact project/branch in the portal. No automatic branch checkout. |
-| Update count zero but unchecked rows | Unchecked may be unknown, offline, private or unsupported. Review reasons and explicit lookup consent; don't treat as current. |
-| pnpm reports cannot upgrade | pnpm v9 support is report-only. Do not use npm to replace the lockfile. |
-| Test Mail fails or times out | Review safe error category and connection generation, correct credential/TLS settings locally, check provider/inbox. Unknown outcome must not be retried automatically. |
-| Scheduled checks don't run | Verify the machine is awake, worker registration and schedule enabled. Actual OS service acceptance and provider behavior are not certified. |
+```text
+/plugin marketplace add /absolute/path/to/extracted/branchmint-candidate
+/plugin install branchmint@codesmith
+```
 
-For unresolved ordinary bugs, submit a minimal synthetic reproduction and redacted errors. Never publish private repo paths, tokens, customer source or report data. See [security guidance](SECURITY-RELEASE-DRAFT.md).
+Adding the marketplace does not install the plugin. The staged native plugin directly starts the correct bundled executable with `host-mcp` and has no Bash executable setting or manual MCP JSON step. Source development checkout is separate and requires build tools. Do not install unverified source or mismatched architecture. Host trust warnings remain meaningful.
+
+Open a fresh Claude Code session in a disposable test Git repository, then try `/branchmint:branchmint-help` or say “Open BranchMint”. Set up the repository and exact branch in the local portal. The model can request reports or draft changes; it cannot give approval, apply, enable startup or send messages.
+
+A default public marketplace command without a pilot ref requires the [verified combined distribution and reviewed public catalog](UNIVERSAL-CLAUDE-MARKETPLACE.md). The existence of this candidate source or a successful ZIP fixture is not evidence that it has been released or installed.
+
+## Claude Desktop Chat (MCP Bundle)
+
+The Windows x64 pilot .mcpb is a separate unsigned native desktop extension. In Claude Desktop, use Settings > Desktop app > Extensions > Manage (or the Extensions settings layout available in your client) and the custom extension installation option, if permitted by your account or organization.
+
+First configure the trusted repository and exact branch in the local portal. In the extension configuration choose that repository and enter its saved BranchMint project ID. This explicit scope is required; the desktop extension does not automatically browse all repositories. Its native binary runs with your local operating-system permissions. Do not install on an untrusted machine or supply secrets in the project settings.
+
+The bundle's manifest was validated against the official MCPB v0.3 schema and its exact command was exercised against an extracted binary using the official MCP SDK and the same default local state as the portal. Actual Claude Desktop UI installation still requires the owner's attended acceptance test.
+
+## Other local MCP clients
+
+Use your client's supported stdio settings. Point directly to the extracted native executable; use an explicit local state path and workspace scope. Example:
+
+```json
+{
+  "mcpServers": {
+    "branchmint": {
+      "command": "D:/path/to/extracted/branchmint-pilot/bin/branchmint-windows-x64.exe",
+      "args": ["mcp", "--default", "--workspace", "D:/projects/test-repo", "--project", "test-repo"]
+    }
+  }
+}
+```
+
+Actual client support and configuration format vary. Browser-only or phone clients cannot access the local engine automatically. No automatic cloud upload or remote bridge is provided.
+
+## First-pilot checklist
+
+- Configure a disposable Git repository and one exact local branch.
+- Check updates. Verify actual resolved versions, category and check history.
+- Approve one package, ignore another. Run trusted baseline/updated checks and review the diff.
+- Apply only if tests pass, then inspect the local Git diff. BranchMint does not auto-commit or push.
+- Set the scheduler frequency, preview notification settings; do not configure live credentials until explicitly ready.
+- To uninstall the plugin, use the host's normal uninstall command. It does not delete the native local history, project state or the extracted package. Review those separately if you wish to remove them.
+
+## Linux and macOS pilot artifacts
+
+Use the matching architecture from a successful private GitHub Actions CI run (see [release evidence](RELEASE-READINESS.md)). Extract the tar.gz with your system tar so executable modes are preserved; run the same bash launcher commands above. Use bash for Claude Code. The matching unsigned MCPB is a local Desktop pilot only where the host supports the OS and extension type. No interactive install has been verified on these systems yet.

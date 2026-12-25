@@ -108,6 +108,9 @@ fn draft(
     created_at_ms: u64,
 ) -> Result<Plan> {
     let r = &stored.report;
+    if !r.root_node || r.ecosystem != "npm" || !r.root_complete() {
+        return Err("Only complete root npm reports may authorize upgrades".into());
+    }
     if r.mode != "committed" {
         return Err("Working-tree scan is read-only; commit before approving".into());
     }

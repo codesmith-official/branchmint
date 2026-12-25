@@ -35,6 +35,11 @@ struct Portal {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
     Projects,
+    ProjectRemove {
+        project_id: String,
+        expected_digest: String,
+        confirmation: String,
+    },
     PickRepo,
     Inspect {
         repo: PathBuf,
@@ -120,9 +125,48 @@ enum Action {
         worktree: PathBuf,
         confirmation: String,
     },
+    UpgradeReadiness,
+    UpgradeRuntimePreview {
+        project_id: String,
+        intent_id: String,
+    },
+    UpgradeDraft {
+        project_id: String,
+        scan_id: String,
+        adapter: crate::upgrade::Adapter,
+        selections: Vec<approval::Selection>,
+    },
+    UpgradeReopen {
+        project_id: String,
+        candidate_id: String,
+    },
+    UpgradeRecover {
+        project_id: String,
+        receipt_id: String,
+        confirmation: String,
+    },
+    PluginReleaseStatus,
+    PluginReleaseSet {
+        enabled: bool,
+        confirmation: String,
+    },
+    PluginReleaseSchedule {
+        enabled: bool,
+        interval_hours: u16,
+        confirmation: String,
+    },
+    PluginReleaseAcknowledge {
+        version: String,
+    },
+    PluginReleaseCheck,
     StartupStatus,
     StartupConfigure {
         enabled: bool,
+        expected_name: String,
+        confirmation: String,
+    },
+    StartupControl {
+        operation: String,
         expected_name: String,
         confirmation: String,
     },
@@ -209,18 +253,71 @@ fn repair_for(store: &Store, project_id: &str, id: &str, expected_run: &str) -> 
 fn report_view(store: &Store, latest: project::LatestReport) -> Result<Value> {
     let ignored = ignore::list_at(store, &latest.stored.report, approval::now_ms()?)?;
     Ok(
-        json!({"scanId":latest.scan_id,"stored":latest.stored,"stale":latest.stale,"workingTreeDirty":latest.working_tree_dirty,"complete":latest.complete,"ignored":ignored}),
+        json!({"scanId":latest.scan_id,"stored":latest.stored,"stale":latest.stale,"workingTreeDirty":latest.working_tree_dirty,"complete":latest.complete,"ignored":ignored,"upgradeReadiness":crate::upgrade::readiness()}),
     )
 }
 fn perform(store: &Store, request: Action) -> Result<Value> {
     match request {
+        Action::UpgradeReadiness => Ok(crate::upgrade::readiness()),
+        Action::UpgradeRuntimePreview {
+            project_id,
+            intent_id,
+        } => {
+            let identity = crate::upgrade::intent::runtime_preview(store, &project_id, &intent_id)?;
+            let fingerprint = identity.fingerprint()?;
+            Ok(json!({"identity":identity,"fingerprint":fingerprint,
+                "notice":"This is the exact installed local runtime identity, not verified publisher trust. No command or network lookup has run. Changed identity requires explicit new approval."}))
+        }
+        Action::UpgradeDraft {
+            project_id,
+            scan_id,
+            adapter,
+            selections,
+        } => {
+            if !crate::upgrade::adapter_enabled(adapter) {
+                return Err(
+                    "This manager is report-only until runtime qualification passes".into(),
+                );
+            }
+            project_scan(store, &project_id, &scan_id)?;
+            let (id, intent) =
+                crate::upgrade::intent::record_intent(store, &scan_id, adapter, &selections)?;
+            Ok(json!({"intentId":id,"intent":intent}))
+        }
+        Action::UpgradeReopen {
+            project_id,
+            candidate_id,
+        } => crate::upgrade::prepared_view(store, &project_id, &candidate_id),
+        Action::UpgradeRecover {
+            project_id,
+            receipt_id,
+            confirmation,
+        } => {
+            crate::upgrade::transaction::recover_for_project(
+                store,
+                &project_id,
+                &receipt_id,
+                &confirmation,
+            )?;
+            Ok(json!({"status":"recovered_local"}))
+        }
         Action::Projects => {
             let mut items = vec![];
-            for (_, profile) in project::list(store)? {
+            for (binding, profile) in project::list(store)? {
                 let schedule = scheduler::get(store, &profile.id)?.map(|(_, s)| s);
-                items.push(json!({"profile":profile,"schedule":schedule}));
+                items.push(
+                    json!({"profile":profile,"schedule":schedule,"bindingDigest":binding.digest}),
+                );
             }
             Ok(json!(items))
+        }
+        Action::ProjectRemove {
+            project_id,
+            expected_digest,
+            confirmation,
+        } => {
+            project::remove_expected(store, &project_id, &expected_digest, &confirmation)?;
+            Ok(json!({"removed":true}))
         }
         Action::PickRepo => Ok(json!({"path":crate::portal_picker::pick()?})),
         Action::Inspect { repo, branch } => Ok(serde_json::to_value(setup::inspect(
@@ -288,40 +385,38 @@ fn perform(store: &Store, request: Action) -> Result<Value> {
                 && scope.dirty
                 && scope.checked_out.as_deref() == Some(selected.as_str())
             {
+                let _lease = store.operation_lease("projects", &project_id)?;
+                if project::get(store, &project_id)?.0 != binding {
+                    return Err(
+                        "Project changed before read-only inspection; refresh project".into(),
+                    );
+                }
                 let started = approval::now_ms()?;
                 let registry = crate::registry::PublicRegistry::default();
                 let fetch = |name: &str| registry.fetch(name);
-                let lookup = if profile.public_npm {
-                    crate::scan::Lookup::Public {
-                        allowed_scopes: &profile.allowed_scopes,
-                        fetch: &fetch,
-                    }
-                } else {
-                    crate::scan::Lookup::None
-                };
-                let mut report = match crate::scan::scan(&profile.repo, &selected, true, lookup) {
-                    Ok(report) => report,
-                    Err(error) => {
-                        crate::history::record(
-                            store,
-                            &binding,
-                            &profile.repo,
-                            &selected,
-                            crate::history::Attempt {
-                                source: "working-tree",
-                                status: "failed",
-                                started,
-                                finished: approval::now_ms()?,
-                                report: None,
-                                reason: Some("Working-tree inspection failed"),
-                            },
-                        )?;
-                        return Err(error);
-                    }
-                };
+                let mut report =
+                    match project::scan_profile(&profile, &selected, true, &fetch, true) {
+                        Ok(report) => report,
+                        Err(error) => {
+                            crate::history::record(
+                                store,
+                                &binding,
+                                &profile.repo,
+                                &selected,
+                                crate::history::Attempt {
+                                    source: "working-tree",
+                                    status: "failed",
+                                    started,
+                                    finished: approval::now_ms()?,
+                                    report: None,
+                                    reason: Some("Working-tree inspection failed"),
+                                },
+                            )?;
+                            return Err(error);
+                        }
+                    };
                 report.project = Some(binding.clone());
-                report.warnings.push("Working-tree report is read-only. Commit local changes and rescan before approving.".into());
-                let complete = report.summary.unchecked == 0;
+                let complete = report.complete();
                 let (id, stored) = approval::store_report(store, report)?;
                 crate::history::record(
                     store,
@@ -449,6 +544,33 @@ fn perform(store: &Store, request: Action) -> Result<Value> {
             let _queued = outbox::record_repair(store, &repair_id);
             Ok(serde_json::to_value(result)?)
         }
+        Action::PluginReleaseStatus => {
+            Ok(serde_json::to_value(crate::release_check::status(store)?)?)
+        }
+        Action::PluginReleaseSet {
+            enabled,
+            confirmation,
+        } => Ok(serde_json::to_value(crate::release_check::set_enabled(
+            store,
+            enabled,
+            &confirmation,
+        )?)?),
+        Action::PluginReleaseSchedule {
+            enabled,
+            interval_hours,
+            confirmation,
+        } => Ok(serde_json::to_value(crate::release_check::set_schedule(
+            store,
+            enabled,
+            interval_hours,
+            &confirmation,
+        )?)?),
+        Action::PluginReleaseAcknowledge { version } => Ok(serde_json::to_value(
+            crate::release_check::acknowledge(store, &version)?,
+        )?),
+        Action::PluginReleaseCheck => {
+            Ok(serde_json::to_value(crate::release_check::check(store)?)?)
+        }
         Action::StartupStatus => {
             let plan = crate::startup::plan(store.root())?;
             let status = crate::startup::manage(&plan, "status", "")?;
@@ -474,6 +596,33 @@ fn perform(store: &Store, request: Action) -> Result<Value> {
             Ok(serde_json::to_value(crate::startup::manage(
                 &plan,
                 if enabled { "enable" } else { "disable" },
+                &confirmation,
+            )?)?)
+        }
+        Action::StartupControl {
+            operation,
+            expected_name,
+            confirmation,
+        } => {
+            if cfg!(debug_assertions) {
+                return Err(
+                    "Use an installed optimized BranchMint binary before controlling startup"
+                        .into(),
+                );
+            }
+            if !matches!(operation.as_str(), "start" | "restart") {
+                return Err("Invalid startup control action".into());
+            }
+            let plan = crate::startup::plan(store.root())?;
+            if plan.name != expected_name || plan.platform != "linux" {
+                return Err(
+                    "Startup configuration changed or this action is not supported; review again"
+                        .into(),
+                );
+            }
+            Ok(serde_json::to_value(crate::startup::manage(
+                &plan,
+                &operation,
                 &confirmation,
             )?)?)
         }
@@ -828,6 +977,62 @@ pub async fn start_chat(store: Store, assets: &Path) -> Result<ChatPortal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn alternate_portal_contract_defaults_closed() {
+        let d = tempfile::tempdir().unwrap();
+        let store = Store::new(&d.path().join("state")).unwrap();
+        let readiness = perform(&store, Action::UpgradeReadiness).unwrap();
+        assert_eq!(readiness["npm"]["state"], "approval_available");
+        for name in ["pnpm", "yarn", "bun", "composer", "nuget"] {
+            assert_ne!(readiness[name]["state"], "approval_available");
+        }
+        for adapter in [
+            crate::upgrade::Adapter::PnpmV9,
+            crate::upgrade::Adapter::YarnClassic,
+            crate::upgrade::Adapter::YarnBerry,
+            crate::upgrade::Adapter::BunText,
+            crate::upgrade::Adapter::ComposerRoot,
+        ] {
+            let e = perform(
+                &store,
+                Action::UpgradeDraft {
+                    project_id: "fixture".into(),
+                    scan_id: "missing".into(),
+                    adapter,
+                    selections: vec![],
+                },
+            )
+            .unwrap_err();
+            assert!(e.to_string().contains("until runtime qualification passes"));
+        }
+        assert!(
+            perform(
+                &store,
+                Action::UpgradeReopen {
+                    project_id: "fixture".into(),
+                    candidate_id: "missing".into()
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            perform(
+                &store,
+                Action::UpgradeRecover {
+                    project_id: "fixture".into(),
+                    receipt_id: "missing".into(),
+                    confirmation: "RECOVER CANDIDATE missing".into()
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            store
+                .artifact_ids(state::UPGRADE_INTENTS)
+                .unwrap()
+                .is_empty()
+        );
+    }
     #[test]
     fn chat_link_never_contains_the_browser_bearer() {
         let portal = ChatPortal {

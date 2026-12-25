@@ -31,6 +31,16 @@ pub struct Input {
     pub branches: Vec<String>,
     pub public_npm: bool,
     pub allowed_scopes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub public_composer_packages: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub public_yarn_packages: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub public_bun_packages: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub public_nuget_packages: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub public_nested_npm: bool,
     #[serde(default)]
     pub notifications: Option<ProjectNotifications>,
 }
@@ -44,9 +54,25 @@ pub struct Profile {
     pub branches: Vec<String>,
     pub public_npm: bool,
     pub allowed_scopes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub public_composer_packages: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub public_yarn_packages: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub public_bun_packages: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub public_nuget_packages: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub public_nested_npm: bool,
     pub notifications: ProjectNotifications,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
+    // Older signed profiles omit this field, preserving their original digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registration_nonce: Option<String>,
+}
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 pub fn project_id(id: &str) -> bool {
     !id.is_empty()
@@ -61,6 +87,11 @@ pub fn project_id(id: &str) -> bool {
 }
 pub(crate) fn validate_draft_input(p: &Input) -> Result<()> {
     validate_input(p)
+}
+fn valid_names(names: &[String], valid: impl Fn(&str) -> bool) -> bool {
+    names.len() <= 100
+        && names.iter().collect::<BTreeSet<_>>().len() == names.len()
+        && names.iter().all(|n| valid(n))
 }
 fn validate_input(p: &Input) -> Result<()> {
     if !project_id(&p.id)
@@ -80,7 +111,21 @@ fn validate_input(p: &Input) -> Result<()> {
             !npm::package_name(s)
                 && !(s.starts_with('@') && npm::package_name(&format!("{s}/example")))
         })
-        || !p.public_npm && !p.allowed_scopes.is_empty()
+        || !p.public_npm && !p.allowed_scopes.is_empty() && !p.public_nested_npm
+        || !valid_names(&p.public_yarn_packages, npm::package_name)
+        || !valid_names(&p.public_bun_packages, npm::package_name)
+        || !valid_names(&p.public_nuget_packages, |n| {
+            crate::nuget::package_name(n) && n == n.to_ascii_lowercase()
+        })
+        || p.public_composer_packages.len() > 100
+        || p.public_composer_packages
+            .iter()
+            .collect::<BTreeSet<_>>()
+            .len()
+            != p.public_composer_packages.len()
+        || p.public_composer_packages
+            .iter()
+            .any(|n| !crate::composer::package_name(n))
     {
         return Err("Invalid project branch or registry configuration".into());
     }
@@ -98,6 +143,11 @@ fn validate_profile(p: &Profile) -> Result<()> {
         branches: p.branches.clone(),
         public_npm: p.public_npm,
         allowed_scopes: p.allowed_scopes.clone(),
+        public_composer_packages: p.public_composer_packages.clone(),
+        public_yarn_packages: p.public_yarn_packages.clone(),
+        public_bun_packages: p.public_bun_packages.clone(),
+        public_nuget_packages: p.public_nuget_packages.clone(),
+        public_nested_npm: p.public_nested_npm,
         notifications: Some(p.notifications.clone()),
     })?;
     if p.updated_at_ms < p.created_at_ms {
@@ -137,6 +187,7 @@ pub fn save(
     replace: bool,
     confirmation: &str,
 ) -> Result<(Binding, Profile)> {
+    let _lease = store.operation_lease("projects", &input.id)?;
     save_expected(store, input, replace, confirmation, None)
 }
 pub(crate) fn save_expected(
@@ -155,6 +206,37 @@ pub(crate) fn save_expected(
     let observed = repository::branches(&root)?;
     if input.branches.iter().any(|b| !observed.contains(b)) {
         return Err("Choose existing exact local branches".into());
+    }
+    if !input.public_composer_packages.is_empty()
+        || input.public_nested_npm
+        || !input.public_yarn_packages.is_empty()
+        || !input.public_bun_packages.is_empty()
+        || !input.public_nuget_packages.is_empty()
+    {
+        if input.branches.len() != 1 {
+            return Err("Additional ecosystem consent requires one reviewed branch".into());
+        }
+        let review = crate::setup::inspect(Some(&root), None, Some(&input.default_branch))?;
+        if input
+            .public_composer_packages
+            .iter()
+            .any(|n| !review.composer_candidates.contains(n))
+            || input.public_nested_npm && review.nested_npm_roots.is_empty()
+            || input
+                .public_yarn_packages
+                .iter()
+                .any(|n| !review.yarn_candidates.contains(n))
+            || input
+                .public_bun_packages
+                .iter()
+                .any(|n| !review.bun_candidates.contains(n))
+            || input
+                .public_nuget_packages
+                .iter()
+                .any(|n| !review.nuget_candidates.contains(n))
+        {
+            return Err("Additional ecosystem consent does not match the reviewed branch".into());
+        }
     }
     let existing = store.named_get::<Profile>("projects", &input.id)?;
     if let Some(expected) = expected
@@ -178,6 +260,22 @@ pub(crate) fn save_expected(
     branches.sort();
     let mut allowed_scopes = input.allowed_scopes;
     allowed_scopes.sort();
+    let mut public_composer_packages = input.public_composer_packages;
+    public_composer_packages.sort();
+    let mut public_yarn_packages = input.public_yarn_packages;
+    public_yarn_packages.sort();
+    let mut public_bun_packages = input.public_bun_packages;
+    public_bun_packages.sort();
+    let mut public_nuget_packages = input.public_nuget_packages;
+    public_nuget_packages.sort();
+    let registration_nonce = match &existing {
+        Some((_, p)) => p.registration_nonce.clone(),
+        None => {
+            let mut bytes = [0u8; 16];
+            getrandom::fill(&mut bytes).map_err(|_| "Secure random generator failed")?;
+            Some(bytes.iter().map(|b| format!("{b:02x}")).collect())
+        }
+    };
     let body = Profile {
         id: input.id,
         name: input.name,
@@ -186,6 +284,11 @@ pub(crate) fn save_expected(
         branches,
         public_npm: input.public_npm,
         allowed_scopes,
+        public_composer_packages,
+        public_yarn_packages,
+        public_bun_packages,
+        public_nuget_packages,
+        public_nested_npm: input.public_nested_npm,
         notifications: input.notifications.unwrap_or_else(|| {
             existing
                 .as_ref()
@@ -200,6 +303,7 @@ pub(crate) fn save_expected(
             .as_ref()
             .map(|(_, p)| now.max(p.updated_at_ms.saturating_add(1)))
             .unwrap_or(now),
+        registration_nonce,
     };
     validate_profile(&body)?;
     let digest = store.named_save(
@@ -215,11 +319,31 @@ pub(crate) fn save_expected(
     Ok((binding, p))
 }
 pub fn remove(store: &Store, id: &str, confirmation: &str) -> Result<()> {
+    let (binding, _) = get(store, id)?;
+    remove_expected(store, id, &binding.digest, confirmation)
+}
+
+/// Remove only the reviewed registration. Signed history and recovery records,
+/// the checkout, and OS-vault credentials are deliberately retained.
+pub fn remove_expected(
+    store: &Store,
+    id: &str,
+    expected_digest: &str,
+    confirmation: &str,
+) -> Result<()> {
     if confirmation != format!("REMOVE PROJECT {id}") {
         return Err("Project confirmation mismatch".into());
     }
-    let (b, _) = get(store, id)?;
-    store.named_remove::<Profile>("projects", id, &b.digest)
+    let busy = |_| "Project is busy. Wait for the current check, setup, delivery or recovery to finish, then retry.";
+    let _project = store.operation_lease("projects", id).map_err(busy)?;
+    let _scheduler = store.operation_lease("schedulers", id).map_err(busy)?;
+    let _delivery = store.operation_lease("delivery", id).map_err(busy)?;
+    let (binding, _) = get(store, id)?;
+    if binding.digest != expected_digest {
+        return Err("Project changed after review; reopen removal and confirm again".into());
+    }
+    crate::transaction::ensure_removable(store, id)?;
+    store.named_remove::<Profile>("projects", id, &binding.digest)
 }
 pub fn select(store: &Store, id: &str, branch: Option<&str>) -> Result<(Binding, Profile, String)> {
     let (binding, p) = get(store, id)?;
@@ -244,8 +368,18 @@ pub(crate) fn verify_binding(
     if current != *binding
         || p.repo != repo
         || !p.branches.iter().any(|b| b == branch)
-        || registry == "public-npm" && !p.public_npm
-        || scopes.iter().any(|s| !p.allowed_scopes.contains(s))
+        || match registry {
+            "public-npm" => !p.public_npm || scopes.iter().any(|s| !p.allowed_scopes.contains(s)),
+            "public-yarn" => {
+                p.public_yarn_packages.is_empty()
+                    || scopes.iter().any(|s| !p.public_yarn_packages.contains(s))
+            }
+            "public-bun" => {
+                p.public_bun_packages.is_empty()
+                    || scopes.iter().any(|s| !p.public_bun_packages.contains(s))
+            }
+            _ => !scopes.is_empty(),
+        }
     {
         return Err(
             "Project profile changed or is no longer authorized; rescan and reapprove".into(),
@@ -259,10 +393,17 @@ pub(crate) fn scan_with_raw(
     branch: Option<&str>,
     fetch: &dyn Fn(&str) -> LookupResult,
 ) -> Result<(String, StoredScan)> {
-    let (binding, p, branch) = select(store, id, branch)?;
-    let key = report_key(&binding, &branch)?;
-    let _lease = store.operation_lease("reports", &key)?;
-    let lookup = if p.public_npm {
+    let _project = store.operation_lease("projects", id)?;
+    scan_locked(store, id, branch, fetch, false)
+}
+pub(crate) fn scan_profile(
+    p: &Profile,
+    branch: &str,
+    working: bool,
+    fetch: &dyn Fn(&str) -> LookupResult,
+    additional: bool,
+) -> Result<scan::Report> {
+    let root = if p.public_npm {
         Lookup::Public {
             allowed_scopes: &p.allowed_scopes,
             fetch,
@@ -270,7 +411,103 @@ pub(crate) fn scan_with_raw(
     } else {
         Lookup::None
     };
-    let mut report = scan::scan(&p.repo, &branch, false, lookup)?;
+    // New nested scopes can share packages across manifests. Reuse each exact
+    // result within this check and bound additional lookup time independently.
+    let nested_cache =
+        std::cell::RefCell::new(std::collections::BTreeMap::<String, LookupResult>::new());
+    let nested_started = std::cell::Cell::new(None::<std::time::Instant>);
+    let nested_fetch = |name: &str| {
+        if let Some(v) = nested_cache.borrow().get(name).cloned() {
+            return v;
+        }
+        let now = std::time::Instant::now();
+        let started = nested_started.get().unwrap_or_else(|| {
+            nested_started.set(Some(now));
+            now
+        });
+        if nested_cache.borrow().len() >= 100
+            || now.duration_since(started) >= std::time::Duration::from_secs(35)
+        {
+            return Err(scan::LookupFailure {
+                code: "nested_lookup_budget",
+                reason: "Additional Node lookup budget reached; remaining packages are unchecked",
+            });
+        }
+        let value = fetch(name);
+        nested_cache.borrow_mut().insert(name.into(), value.clone());
+        value
+    };
+    let nested = if additional && p.public_nested_npm {
+        Lookup::Public {
+            allowed_scopes: &p.allowed_scopes,
+            fetch: &nested_fetch,
+        }
+    } else {
+        Lookup::None
+    };
+    // Per-scan budget and exact approved names, never reuse public npm consent.
+    let packagist = crate::registry::PackagistRegistry::default();
+    let get = |name: &str| packagist.fetch(name);
+    let composer = if additional && !p.public_composer_packages.is_empty() {
+        crate::composer::Lookup::Authorized {
+            allowed_packages: &p.public_composer_packages,
+            fetch: &get,
+        }
+    } else {
+        crate::composer::Lookup::None
+    };
+    let yarn = if additional && !p.public_yarn_packages.is_empty() {
+        Lookup::Public {
+            allowed_scopes: &p.public_yarn_packages,
+            fetch: &nested_fetch,
+        }
+    } else {
+        Lookup::None
+    };
+    let bun = if additional && !p.public_bun_packages.is_empty() {
+        Lookup::Public {
+            allowed_scopes: &p.public_bun_packages,
+            fetch: &nested_fetch,
+        }
+    } else {
+        Lookup::None
+    };
+    let nuget_registry = crate::registry::NugetRegistry::default();
+    let fetch_nuget = |name: &str| nuget_registry.fetch(name);
+    let nuget = if additional && !p.public_nuget_packages.is_empty() {
+        crate::nuget::Lookup::Authorized {
+            allowed_packages: &p.public_nuget_packages,
+            fetch: &fetch_nuget,
+        }
+    } else {
+        crate::nuget::Lookup::None
+    };
+    scan::scan_with_lookups(
+        &p.repo,
+        branch,
+        working,
+        scan::ScanLookups {
+            root,
+            composer,
+            nested,
+            yarn,
+            bun,
+            nuget,
+        },
+    )
+}
+
+fn scan_locked(
+    store: &Store,
+    id: &str,
+    branch: Option<&str>,
+    fetch: &dyn Fn(&str) -> LookupResult,
+    additional: bool,
+) -> Result<(String, StoredScan)> {
+    let (binding, p, branch) = select(store, id, branch)?;
+    let key = report_key(&binding, &branch)?;
+    let _lease = store.operation_lease("reports", &key)?;
+    let mut report = scan_profile(&p, &branch, false, fetch, additional)?;
     report.project = Some(binding);
     verify_binding(
         store,
@@ -291,13 +528,14 @@ fn scan_with_source(
     fetch: &dyn Fn(&str) -> LookupResult,
     source: &str,
 ) -> Result<(String, StoredScan)> {
+    let _project = store.operation_lease("projects", id)?;
     let (binding, profile, selected) = select(store, id, branch)?;
     let started = approval::now_ms()?;
-    let result = scan_with_raw(store, id, Some(&selected), fetch);
+    let result = scan_locked(store, id, Some(&selected), fetch, true);
     let finished = approval::now_ms()?;
     match &result {
         Ok((scan_id, report)) => {
-            let status = if report.report.summary.unchecked == 0 {
+            let status = if report.report.complete() {
                 "completed"
             } else {
                 "incomplete"
@@ -399,7 +637,7 @@ fn record_latest(store: &Store, key: &str, id: &str, report: &StoredScan) -> Res
         scan_id: id.into(),
         checked_at_ms: report.created_at_ms,
         commit: r.scope.commit.clone(),
-        complete: r.summary.unchecked == 0,
+        complete: r.complete(),
     };
     store.named_save(
         "reports",
@@ -429,7 +667,7 @@ pub fn latest_report(
         || r.scope.branch != branch
         || index.commit != r.scope.commit
         || index.checked_at_ms != stored.created_at_ms
-        || index.complete != (r.summary.unchecked == 0)
+        || index.complete != r.complete()
     {
         return Err("Latest report index identity mismatch".into());
     }
@@ -459,6 +697,23 @@ mod tests {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use serde_json::json;
     use std::fs;
+    #[test]
+    fn legacy_profiles_do_not_gain_additional_registry_permission() {
+        let legacy = serde_json::json!({"id":"fixture","name":"Fixture","repo":"synthetic",
+            "defaultBranch":"main","branches":["main"],"publicNpm":true,"allowedScopes":[],
+            "notifications":crate::notification_settings::ProjectNotifications::default(),
+            "createdAtMs":1,"updatedAtMs":1});
+        let p: Profile = serde_json::from_value(legacy.clone()).unwrap();
+        assert!(p.public_composer_packages.is_empty());
+        assert!(
+            p.public_yarn_packages.is_empty()
+                && p.public_bun_packages.is_empty()
+                && p.public_nuget_packages.is_empty()
+        );
+        assert!(!p.public_nested_npm);
+        assert_eq!(serde_json::to_value(&p).unwrap(), legacy);
+        assert!(validate_profile(&p).is_ok());
+    }
     fn git(repo: &Path, args: &[&str]) {
         repository::git(repo, args).unwrap();
     }
@@ -491,6 +746,11 @@ mod tests {
             branches: vec!["feature".into()],
             public_npm: true,
             allowed_scopes: vec![],
+            public_composer_packages: vec![],
+            public_yarn_packages: vec![],
+            public_bun_packages: vec![],
+            public_nuget_packages: vec![],
+            public_nested_npm: false,
             notifications: None,
         };
         assert!(save(&store, p.clone(), false, "wrong").is_err());
@@ -580,8 +840,58 @@ mod tests {
             r
         );
         assert!(remove(&store, "another", "wrong").is_err());
-        remove(&store, "another", "REMOVE PROJECT another").unwrap();
+        let (other_binding, other_profile) = get(&store, "another").unwrap();
+        assert!(remove_expected(&store, "another", "stale", "REMOVE PROJECT another").is_err());
+        for domain in ["projects", "schedulers", "delivery"] {
+            let lease = store.operation_lease(domain, "another").unwrap();
+            assert!(
+                remove_expected(
+                    &store,
+                    "another",
+                    &other_binding.digest,
+                    "REMOVE PROJECT another"
+                )
+                .is_err()
+            );
+            assert_eq!(get(&store, "another").unwrap().0, other_binding);
+            drop(lease);
+        }
+        let before = fs::read(repo.join("package.json")).unwrap();
+        remove_expected(
+            &store,
+            "another",
+            &other_binding.digest,
+            "REMOVE PROJECT another",
+        )
+        .unwrap();
         assert_eq!(list(&store).unwrap().len(), 1);
-        assert!(repo.join("package.json").exists());
+        assert_eq!(fs::read(repo.join("package.json")).unwrap(), before);
+        let input = Input {
+            id: other_profile.id,
+            name: other_profile.name,
+            repo: other_profile.repo,
+            default_branch: other_profile.default_branch,
+            branches: other_profile.branches,
+            public_npm: other_profile.public_npm,
+            allowed_scopes: other_profile.allowed_scopes,
+            public_composer_packages: other_profile.public_composer_packages,
+            public_yarn_packages: other_profile.public_yarn_packages,
+            public_bun_packages: other_profile.public_bun_packages,
+            public_nuget_packages: other_profile.public_nuget_packages,
+            public_nested_npm: other_profile.public_nested_npm,
+            notifications: Some(other_profile.notifications),
+        };
+        let (new_binding, _) = save(&store, input, false, "REGISTER PROJECT another").unwrap();
+        assert_ne!(new_binding, other_binding);
+        assert!(
+            remove_expected(
+                &store,
+                "another",
+                &other_binding.digest,
+                "REMOVE PROJECT another"
+            )
+            .is_err()
+        );
+        assert_eq!(get(&store, "another").unwrap().0, new_binding);
     }
 }

@@ -32,6 +32,38 @@ try {
  assert.equal((await req({action:'projects'},false)).status,403);
  assert.equal((await req({action:'projects'},true,'http://evil.invalid')).status,403);
  assert.deepEqual(await call({action:'projects'}),[]);
+ const readiness=await call({action:'upgrade_readiness'});
+ assert.equal(readiness.npm.state,'approval_available');
+ for(const name of ['pnpm','yarn','bun','composer','nuget'])assert.notEqual(readiness[name].state,'approval_available');
+ assert.equal((await req({action:'upgrade_readiness'},false)).status,403);
+ assert.equal((await req({action:'upgrade_runtime_preview',project_id:'fixture',intent_id:'missing'})).status,400);
+ for(const adapter of ['pnpmV9','yarnClassic','yarnBerry','bunText','composerRoot']){
+   const blocked=await req({action:'upgrade_draft',project_id:'fixture',scan_id:'missing',adapter,selections:[]});
+   assert.equal(blocked.status,400);
+   assert.match((await blocked.json()).error,/report-only/);
+ }
+ assert.equal((await req({action:'upgrade_reopen',project_id:'fixture',candidate_id:'missing'})).status,400);
+ assert.equal((await req({action:'upgrade_recover',project_id:'fixture',receipt_id:'missing',confirmation:'RECOVER CANDIDATE missing'})).status,400);
+ // Release checks are separate local permission, no network in this fixture.
+ const update=await call({action:'plugin_release_status'});assert.equal(update.enabled,false);assert.equal(update.outcome,'never_checked');
+ assert.equal((await req({action:'plugin_release_status'},false)).status,403);
+ assert.equal((await req({action:'plugin_release_set',enabled:true,confirmation:'ENABLE PLUGIN RELEASE CHECK'},true,'http://evil.invalid')).status,403);
+ assert.equal((await req({action:'plugin_release_check'})).status,400);
+ assert.equal((await req({action:'plugin_release_set',enabled:true,confirmation:'wrong'})).status,400);
+ const opted=await call({action:'plugin_release_set',enabled:true,confirmation:'ENABLE PLUGIN RELEASE CHECK'});assert.equal(opted.enabled,true);assert.equal(opted.outcome,'never_checked');assert.equal(opted.periodic,null);
+ assert.equal((await call({action:'plugin_release_status'})).enabled,true);
+ assert.equal((await req({action:'plugin_release_schedule',enabled:true,interval_hours:24,confirmation:'wrong'})).status,400);
+ assert.equal((await req({action:'plugin_release_schedule',enabled:true,interval_hours:1,confirmation:'ENABLE PERIODIC PLUGIN RELEASE CHECK'})).status,400);
+ const scheduled=await call({action:'plugin_release_schedule',enabled:true,interval_hours:24,confirmation:'ENABLE PERIODIC PLUGIN RELEASE CHECK'});assert.equal(scheduled.periodic.intervalHours,24);assert.equal(scheduled.outcome,'never_checked');
+ assert.equal((await call({action:'plugin_release_status'})).periodic.intervalHours,24);
+ assert.equal((await req({action:'plugin_release_acknowledge',version:'99.0.0'})).status,400);
+ const stopped=await call({action:'plugin_release_schedule',enabled:false,interval_hours:24,confirmation:'DISABLE PERIODIC PLUGIN RELEASE CHECK'});assert.equal(stopped.enabled,true);assert.equal(stopped.periodic,null);
+ await call({action:'plugin_release_set',enabled:false,confirmation:'DISABLE PLUGIN RELEASE CHECK'});
+ assert.equal((await req({action:'plugin_release_check'})).status,400);
+ const worker=JSON.parse(execFileSync(exe,['local',state,'worker-tick'],{cwd:root,encoding:'utf8',windowsHide:true}));
+ assert.deepEqual(worker.scans,[]);assert.deepEqual(worker.deliveries,[]);assert.equal(worker.pluginRelease,undefined);
+
+
  const inspection=await call({action:'inspect',repo,branch:'feature'});assert.equal(inspection.status,'valid');assert.equal(inspection.currentBranch,'main');
  const missing=await call({action:'inspect',repo,branch:'not-a-branch'});assert.equal(missing.status,'branch_not_found');
  const draft=await call({action:'setup_draft',request:{projectId:'portal-fixture',name:'Portal Fixture',repo,workspace:null,branch:'feature',automaticCheck:false,intervalHours:3,publicNpm:false,allowedScopes:[],notifications:null,replace:false},notification_mode:'disabled',notification_settings:null});
@@ -49,7 +81,120 @@ try {
  assert.equal((await req({action:'history',project_id:'portal-fixture',branch:'main'})).status,400);
  assert.equal((await req({action:'plan',project_id:'portal-fixture',scan_id:report.scanId,selections:[{id:'dependencies:is-number',target:'7.0.0'}]})).status,400);
  assert.equal(git('branch','--show-current').toString().trim(),'main');assert.equal(git('status','--porcelain').toString().trim(),'');
- console.log('Portal HTTP smoke PASS: real Rust, origin/token, setup, exact branch, report, non-actionable approval rejection');
+ console.log('Portal HTTP smoke PASS: real Rust, origin/token, setup, exact branch, report, non-actionable approval rejection, opt-in plugin check/schedule gates and disabled worker');
+ if(!process.argv.includes('--screenshots')){
+  // Disposable fixture only. Dirty scan never initiates registry access or changes Git.
+  git('checkout','feature');
+  fs.appendFileSync(path.join(repo,'package.json'),'\n');
+  const dirtyBefore=git('status','--porcelain').toString();
+  assert(dirtyBefore.includes('package.json'));
+  const working=await call({action:'scan',project_id:'portal-fixture',branch:'feature'});
+  assert.equal(working.stored.report.mode,'working-tree');assert.equal(working.workingTreeDirty,true);
+  assert(working.stored.report.rows.every(row=>!row.actionable));
+  assert.equal(working.stored.report.warnings.filter(w=>w.startsWith('Working-tree')).length,1);
+  assert.equal((await req({action:'plan',project_id:'portal-fixture',scan_id:working.scanId,selections:[{id:'dependencies:is-number',target:'7.0.0'}]})).status,400);
+  const [item]=await call({action:'projects'});assert.match(item.bindingDigest,/^[a-f0-9]{64}$/);
+  const removal={action:'project_remove',project_id:'portal-fixture',expected_digest:item.bindingDigest,confirmation:'REMOVE PROJECT portal-fixture'};
+  assert.equal((await req(removal,false)).status,403);
+  assert.equal((await req({...removal,expected_digest:'0'.repeat(64)})).status,400);
+  assert.equal((await req({...removal,confirmation:'wrong'})).status,400);
+  assert.deepEqual(await call(removal),{removed:true});
+  assert.deepEqual(await call({action:'projects'}),[]);
+  assert.equal((await req({action:'history',project_id:'portal-fixture',branch:'feature'})).status,400);
+  assert.equal(git('status','--porcelain').toString(),dirtyBefore);
+  assert.equal(git('branch','--show-current').toString().trim(),'feature');
+  if(!process.argv.includes('--release'))assert.equal((await req({action:'startup_control',operation:'start',expected_name:'branchmint',confirmation:'START BRANCHMINT STARTUP'})).status,400);
+  console.log('Portal UX regression PASS: read-only dirty report, removal auth/digest/consent, unchanged disposable checkout, inaccessible unregistered history');
+  // Independent synthetic repository: PHP backend and Node frontend, no external lookup.
+  const mixedRepo=path.join(temp,'mixed-fixture');
+  fs.mkdirSync(mixedRepo);
+  const mg=(...args)=>execFileSync('git',['-C',mixedRepo,...args],{stdio:'pipe',windowsHide:true});
+  mg('init','-b','main');mg('config','user.name','Fixture');mg('config','user.email','fixture@example.invalid');
+  fs.mkdirSync(path.join(mixedRepo,'backend'));fs.mkdirSync(path.join(mixedRepo,'frontend'));
+  const phpManifest={name:'fixture/project',require:{php:'^8.2','fixture/example':'^1.0'}};
+  const phpLock={packages:[{name:'fixture/example',version:'1.0.0',source:{type:'git',url:'https://github.com/fixture/example.git',reference:'a'.repeat(40)},dist:{type:'zip',url:'https://api.github.com/repos/fixture/example/zipball/'+'a'.repeat(40),reference:'a'.repeat(40)}}],'packages-dev':[]};
+  fs.writeFileSync(path.join(mixedRepo,'backend','composer.json'),JSON.stringify(phpManifest));
+  fs.writeFileSync(path.join(mixedRepo,'backend','composer.lock'),JSON.stringify(phpLock));
+  fs.writeFileSync(path.join(mixedRepo,'frontend','package.json'),JSON.stringify(m));
+  fs.writeFileSync(path.join(mixedRepo,'frontend','package-lock.json'),JSON.stringify(lock));
+  mg('add','.');mg('commit','-m','mixed fixture');
+  const mi=await call({action:'inspect',repo:mixedRepo,branch:'main'});
+  assert.equal(mi.status,'valid');assert.equal(mi.hasRootNpm,false);assert.deepEqual(mi.nestedNpmRoots,['frontend']);
+  assert(mi.composerCandidates.includes('fixture/example'));
+  const cfg={action:'setup_draft',request:{projectId:'mixed-fixture',name:'Mixed Fixture',repo:mixedRepo,workspace:null,branch:'main',automaticCheck:false,intervalHours:24,publicNpm:false,allowedScopes:[],notifications:null,replace:false},notification_mode:'disabled',notification_settings:null};
+  assert.equal((await req({...cfg,request:{...cfg.request,publicComposerPackages:['fixture/not-reviewed']}})).status,400);
+  assert.equal((await req({...cfg,request:{...cfg.request,automaticCheck:true,publicNpm:true}})).status,400);
+  const consentDraft=await call({...cfg,request:{...cfg.request,publicComposerPackages:['fixture/example'],publicNestedNpm:true}});
+  assert.deepEqual(consentDraft.draft.input.publicComposerPackages,['fixture/example']);
+  assert.equal(consentDraft.draft.input.publicNestedNpm,true);
+  // No confirm or lookup for that draft. Verify offline registration and scan.
+  const offline=await call(cfg);await call({action:'setup_confirm',draft_id:offline.draftId,confirmation:'CONFIGURE '+offline.draftId.slice(0,12)});
+  const mixed=await call({action:'scan',project_id:'mixed-fixture',branch:'main'});
+  const mr=mixed.stored.report;
+  assert.equal(mr.rootNode,false);assert.equal(mr.rows.length,0);assert.equal(mr.composerReports[0].root,'backend');assert.equal(mr.nestedNpmReports[0].root,'frontend');
+  assert(mr.composerReports[0].rows.every(r=>!r.actionable));assert(mr.nestedNpmReports[0].rows.every(r=>!r.actionable));
+  assert.equal(mixed.complete,false);
+  assert.equal((await req({action:'plan',project_id:'mixed-fixture',scan_id:mixed.scanId,selections:[{id:mr.composerReports[0].rows[0].id,target:'2.0.0'}]})).status,400);
+  const mh=await call({action:'history',project_id:'mixed-fixture',branch:'main'});
+  assert.equal(mh.entries[0].metrics.total,mr.composerReports[0].summary.total+mr.nestedNpmReports[0].summary.total);
+  assert.equal(mg('status','--porcelain').toString().trim(),'');
+  // Composer-only branch uses genuine root manifest/lock, not a fake package.json.
+  mg('checkout','-b','composer-only');fs.renameSync(path.join(mixedRepo,'backend','composer.json'),path.join(mixedRepo,'composer.json'));fs.renameSync(path.join(mixedRepo,'backend','composer.lock'),path.join(mixedRepo,'composer.lock'));
+  fs.unlinkSync(path.join(mixedRepo,'frontend','package.json'));fs.unlinkSync(path.join(mixedRepo,'frontend','package-lock.json'));
+  mg('add','-A');mg('commit','-m','composer only fixture');
+  const ci=await call({action:'inspect',repo:mixedRepo,branch:'composer-only'});assert.equal(ci.status,'valid');assert.equal(ci.hasRootNpm,false);
+  const cd=await call({...cfg,request:{...cfg.request,projectId:'composer-fixture',name:'Composer only',branch:'composer-only'}});
+  await call({action:'setup_confirm',draft_id:cd.draftId,confirmation:'CONFIGURE '+cd.draftId.slice(0,12)});
+  const cr=await call({action:'scan',project_id:'composer-fixture',branch:'composer-only'});
+  assert.equal(cr.stored.report.ecosystem,'composer');assert.equal(cr.stored.report.composerReports.length,1);
+  assert.equal(cr.stored.report.rows.length,0);assert.equal(cr.complete,false);
+  assert.equal(mg('status','--porcelain').toString().trim(),'');
+  console.log('Mixed ecosystem HTTP regression PASS: nested PHP/Node, exact Packagist draft consent, offline registration/scan, report-only/aggregate history, Composer-only branch');
+  // Yarn root, Bun child and NuGet child: separate read-only manager policies.
+  const poly=path.join(temp,'polyglot-fixture');fs.mkdirSync(poly);
+  const pg=(...args)=>execFileSync('git',['-C',poly,...args],{stdio:'pipe',windowsHide:true});
+  pg('init','-b','main');pg('config','user.name','Fixture');pg('config','user.email','fixture@example.invalid');
+  const sri='sha512-'+Buffer.alloc(64).toString('base64');
+  fs.writeFileSync(path.join(poly,'package.json'),JSON.stringify({name:'yarn-fixture',dependencies:{'is-number':'^6.0.0'}}));
+  fs.writeFileSync(path.join(poly,'yarn.lock'),'# yarn lockfile v1\n\n"is-number@^6.0.0":\n  version "6.0.0"\n  resolved "https://registry.yarnpkg.com/is-number/-/is-number-6.0.0.tgz#'+'a'.repeat(40)+'"\n  integrity '+sri+'\n');
+  fs.mkdirSync(path.join(poly,'client'));fs.mkdirSync(path.join(poly,'api'));
+  fs.writeFileSync(path.join(poly,'client','package.json'),JSON.stringify({name:'bun-fixture',dependencies:{'is-buffer':'^2.0.5'}}));
+  fs.writeFileSync(path.join(poly,'client','bun.lock'),JSON.stringify({lockfileVersion:1,workspaces:{'':{dependencies:{'is-buffer':'^2.0.5'}}},packages:{'is-buffer':['is-buffer@2.0.5','',{},sri]}}));
+  fs.writeFileSync(path.join(poly,'api','Fixture.csproj'),'<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>');
+  fs.writeFileSync(path.join(poly,'api','packages.lock.json'),JSON.stringify({version:1,dependencies:{'net8.0':{'Fixture.Package':{type:'Direct',requested:'[1.0.0, )',resolved:'1.0.0',contentHash:Buffer.alloc(64).toString('base64')}}}}));
+  pg('add','.');pg('commit','-m','alternative managers fixture');
+  const pi=await call({action:'inspect',repo:poly,branch:'main'});
+  assert.equal(pi.ecosystem,'yarn');assert.deepEqual(pi.yarnRoots,['.']);assert.deepEqual(pi.bunRoots,['client']);assert.deepEqual(pi.nugetRoots,['api/Fixture.csproj']);
+  assert.deepEqual(pi.yarnCandidates,['is-number']);assert.deepEqual(pi.bunCandidates,['is-buffer']);assert.deepEqual(pi.nugetCandidates,['fixture.package']);
+  const pcfg={...cfg,request:{...cfg.request,projectId:'poly-fixture',name:'Polyglot Fixture',repo:poly}};
+  for(const bad of [{publicYarnPackages:['is-buffer']},{publicBunPackages:['is-number']},{publicNugetPackages:['Fixture.Package']},{publicNugetPackages:['fixture.other']},{publicYarnPackages:['@fixture']},{publicNpm:true},{publicNpm:true,automaticCheck:true}]){
+   assert.equal((await req({...pcfg,request:{...pcfg.request,...bad}})).status,400);
+  }
+  const pd=await call({...pcfg,request:{...pcfg.request,publicYarnPackages:['is-number'],publicBunPackages:['is-buffer'],publicNugetPackages:['fixture.package']}});
+  assert.deepEqual(pd.draft.input.publicYarnPackages,['is-number']);assert.deepEqual(pd.draft.input.publicBunPackages,['is-buffer']);assert.deepEqual(pd.draft.input.publicNugetPackages,['fixture.package']);
+  // Never confirm or scan a network-authorized draft in this offline fixture.
+  const po=await call(pcfg);
+  await call({action:'setup_confirm',draft_id:po.draftId,confirmation:'CONFIGURE '+po.draftId.slice(0,12)});
+  const pr=await call({action:'scan',project_id:'poly-fixture',branch:'main'}),pp=pr.stored.report;
+  assert.equal(pp.ecosystem,'yarn');assert.equal(pp.rows[0].locked,'6.0.0');assert.equal(pp.rows[0].actionable,false);
+  assert.equal(pp.nestedNpmReports[0].ecosystem,'bun');assert.equal(pp.nestedNpmReports[0].rows[0].locked,'2.0.5');assert.equal(pp.nestedNpmReports[0].rows[0].actionable,false);
+  assert.equal(pp.nugetReports[0].root,'api/Fixture.csproj');assert.equal(pp.nugetReports[0].rows[0].locked,'1.0.0');assert.equal(pp.nugetReports[0].rows[0].actionable,false);
+  assert.equal(pr.complete,false);
+  assert.equal((await req({action:'plan',project_id:'poly-fixture',scan_id:pr.scanId,selections:[{id:pp.rows[0].id,target:'7.0.0'}]})).status,400);
+  const ph=await call({action:'history',project_id:'poly-fixture',branch:'main'});assert.equal(ph.entries[0].metrics.total,3);
+  assert.equal(pg('status','--porcelain').toString().trim(),'');
+  pg('checkout','-b','nuget-only');
+  for(const name of ['package.json','yarn.lock','client/package.json','client/bun.lock'])fs.unlinkSync(path.join(poly,name));
+  pg('add','-A');pg('commit','-m','NuGet-only fixture');
+  const ni=await call({action:'inspect',repo:poly,branch:'nuget-only'});assert.equal(ni.status,'valid');assert.equal(ni.hasRootNpm,false);assert.deepEqual(ni.nugetRoots,['api/Fixture.csproj']);
+  const nd=await call({...pcfg,request:{...pcfg.request,projectId:'nuget-fixture',name:'NuGet Fixture',branch:'nuget-only'}});
+  await call({action:'setup_confirm',draft_id:nd.draftId,confirmation:'CONFIGURE '+nd.draftId.slice(0,12)});
+  const nr=await call({action:'scan',project_id:'nuget-fixture',branch:'nuget-only'});assert.equal(nr.stored.report.ecosystem,'nuget');assert.equal(nr.stored.report.rows.length,0);assert.equal(nr.stored.report.nugetReports.length,1);assert.equal(nr.complete,false);
+  assert.equal(pg('status','--porcelain').toString().trim(),'');
+  console.log('Yarn/Bun/NuGet HTTP regression PASS: exact isolated consent, root/child locked read-only reports, aggregate history, NuGet-only branch and unchanged fixtures');
+
+
+ }
  if(process.argv.includes('--screenshots')){
   const {chromium}=await import('playwright-core');
   const chrome='C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';

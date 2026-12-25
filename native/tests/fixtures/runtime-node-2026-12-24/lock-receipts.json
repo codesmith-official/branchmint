@@ -1,0 +1,142 @@
+[
+  {
+    "after_manifest_sha256": "815dacd9adbf9e5879cdc44438f9efe0bc9098a8848d2afe2c26835c3ccb4e13",
+    "after_sha256": "7224032aecaf4f27ab852ba7ee6741070af9a8047a0f4da99f19aa474e0862e9",
+    "before_manifest_sha256": "24c34ff83202c9be66188953971777c151770a9411d4852df781d16878da80a9",
+    "before_sha256": "5486c784e80fef27c171fb1fee0c7428b84ce36f07655b5b98e16e16dc5759fc",
+    "lock": "pnpm-lock.yaml",
+    "manager": "pnpm9",
+    "pin": "pnpm@9.15.9",
+    "steps": [
+      {
+        "exit_code": 0,
+        "step": "baseline-resolve"
+      },
+      {
+        "exit_code": 0,
+        "step": "candidate-resolve"
+      },
+      {
+        "exit_code": 0,
+        "step": "baseline-frozen"
+      },
+      {
+        "exit_code": 0,
+        "step": "baseline-trusted-validation"
+      },
+      {
+        "exit_code": 0,
+        "step": "candidate-frozen"
+      },
+      {
+        "exit_code": 0,
+        "step": "candidate-trusted-validation"
+      }
+    ]
+  },
+  {
+    "after_manifest_sha256": "528c3861b5547abacd4346216f93ef107f2ebdfab6664e6ef35fd05b95684e87",
+    "after_sha256": "277f9aa5179e7f3f290a9b0ca58f3d8913a543ebed961697c0acd26cf9489d06",
+    "before_manifest_sha256": "11ab37bef3d20f12f7a65cdd340e79cf76006c43641000b60d3281723c3f646f",
+    "before_sha256": "24de5506e15e014c7615089a006ffdf16c3e925f5134adf2ba426595d18db0c5",
+    "lock": "yarn.lock",
+    "manager": "yarn-classic",
+    "pin": "yarn@1.22.22",
+    "steps": [
+      {
+        "exit_code": 0,
+        "step": "baseline-resolve"
+      },
+      {
+        "exit_code": 0,
+        "step": "candidate-resolve"
+      },
+      {
+        "exit_code": 0,
+        "step": "baseline-frozen"
+      },
+      {
+        "exit_code": 0,
+        "step": "baseline-trusted-validation"
+      },
+      {
+        "exit_code": 0,
+        "step": "candidate-frozen"
+      },
+      {
+        "exit_code": 0,
+        "step": "candidate-trusted-validation"
+      }
+    ]
+  },
+  {
+    "after_manifest_sha256": "f4330884fcb752c4c094a78edfde9b0deffc7cd5ca73cde36c57cbaf604078f8",
+    "after_sha256": "584577492590fc122490e4b5be53d726a51c98a4c8c97c9a6602fedb6a0278e7",
+    "before_manifest_sha256": "9ccf564ebcd26c39139983318fa6b9d0b7aa77ca15c1277dfc68195f7425482e",
+    "before_sha256": "0e7ffd1fe7eeca9a3e491616bcf256ae3ea8aaf631c583d285223d17df5c659d",
+    "lock": "yarn.lock",
+    "manager": "yarn-berry",
+    "pin": "yarn@4.19.0",
+    "steps": [
+      {
+        "exit_code": 0,
+        "step": "baseline-resolve"
+      },
+      {
+        "exit_code": 0,
+        "step": "candidate-resolve"
+      },
+      {
+        "exit_code": 0,
+        "step": "baseline-frozen"
+      },
+      {
+        "exit_code": 0,
+        "step": "baseline-trusted-validation"
+      },
+      {
+        "exit_code": 0,
+        "step": "candidate-frozen"
+      },
+      {
+        "exit_code": 0,
+        "step": "candidate-trusted-validation"
+      }
+    ]
+  },
+  {
+    "after_manifest_sha256": "c6b3816a8f8fca40a8b252cf70f721b6b617742f9963a8797fd59ad14e49cb98",
+    "after_sha256": "41fa7555afb01091b22de890197a8877d6260d7655878ec623cbd5f6b0547139",
+    "before_manifest_sha256": "c574126ddc3f941f8f2ec7aafd8dc3fcd0e9831538b040b111a1e1d99f86ca32",
+    "before_sha256": "5c224df6482e2d5c8ed50b8124d9445dd4c27e139440617aa2187f8e3df653b4",
+    "lock": "bun.lock",
+    "manager": "bun",
+    "pin": "bun@1.5.0",
+    "steps": [
+      {
+        "exit_code": 0,
+        "step": "baseline-resolve"
+      },
+      {
+        "exit_code": 0,
+        "step": "candidate-resolve"
+      },
+      {
+        "exit_code": 0,
+        "step": "baseline-frozen"
+      },
+      {
+        "exit_code": 0,
+        "step": "baseline-trusted-validation"
+      },
+      {
+        "exit_code": 0,
+        "step": "candidate-frozen"
+      },
+      {
+        "exit_code": 0,
+        "step": "candidate-trusted-validation"
+      }
+    ]
+  }
+]

@@ -31,6 +31,10 @@ pub struct Status {
     pub configured: bool,
     pub matches: bool,
     pub state: String,
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub diagnostic: Option<String>,
 }
 fn text(path: &Path) -> Result<&str> {
     let v = path.to_str().ok_or("Startup path must be UTF-8")?;
@@ -333,33 +337,240 @@ fn inspect(p: &Plan, execute: &Executor<'_>) -> Result<(bool, bool)> {
         }
         return Err("LaunchAgent status unavailable".into());
     }
-    let a = execute(
-        Path::new("/usr/bin/systemctl"),
-        &["--user", "is-active", &p.name],
-        None,
+    Err("Unsupported service inspection".into())
+}
+
+struct LinuxService {
+    state: String,
+    enabled: bool,
+    loaded: bool,
+    matches: bool,
+    needs_reload: bool,
+    diagnostic: Option<String>,
+}
+impl LinuxService {
+    fn running(&self) -> bool {
+        self.state == "running"
+    }
+    fn stopped(&self) -> bool {
+        matches!(self.state.as_str(), "inactive" | "failed")
+    }
+    fn status(self, registered: bool, diagnostic: Option<&str>) -> Status {
+        Status {
+            configured: registered,
+            matches: registered && self.matches,
+            state: self.state,
+            enabled: Some(self.enabled),
+            diagnostic: diagnostic.map(str::to_owned).or(self.diagnostic),
+        }
+    }
+}
+fn unavailable(registered: bool, matched: bool, code: &str) -> Status {
+    Status {
+        configured: registered,
+        matches: matched,
+        state: "unavailable".into(),
+        enabled: None,
+        diagnostic: Some(code.into()),
+    }
+}
+fn linux_command(execute: &Executor<'_>, args: &[&str]) -> Result<Output> {
+    execute(Path::new("/usr/bin/systemctl"), args, None)
+}
+fn linux_inspect(p: &Plan, execute: &Executor<'_>) -> Result<LinuxService> {
+    let result = linux_command(
+        execute,
+        &[
+            "--user",
+            "show",
+            "--no-pager",
+            "--all",
+            "--property=LoadState,ActiveState,SubState,UnitFileState,Result,ExecMainStatus,FragmentPath,DropInPaths,NeedDaemonReload",
+            &p.name,
+        ],
     )?;
-    let e = execute(
-        Path::new("/usr/bin/systemctl"),
-        &["--user", "is-enabled", &p.name],
-        None,
-    )?;
-    let active = a.stdout.trim();
-    let enabled = e.stdout.trim();
-    let missing = enabled.is_empty()
-        && e.stderr.to_lowercase().contains("does not exist")
-        && !e.stderr.to_lowercase().contains("failed to connect");
-    if !matches!(
-        active,
-        "active" | "inactive" | "failed" | "unknown" | "activating" | "deactivating"
-    ) || (!missing && !matches!(enabled, "enabled" | "disabled" | "not-found" | "static"))
-    {
+    // Never return raw systemctl output (it can include private paths).
+    let mut fields = std::collections::BTreeMap::new();
+    for line in result.stdout.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            return Err("Malformed service status".into());
+        };
+        if fields.insert(key, value).is_some() {
+            return Err("Ambiguous service status".into());
+        }
+    }
+    let read = |name| {
+        fields
+            .get(name)
+            .copied()
+            .ok_or("Service status property unavailable")
+    };
+    let load = read("LoadState")?;
+    let active = read("ActiveState")?;
+    let sub = read("SubState")?;
+    let enabled = read("UnitFileState")?;
+    let fragment = read("FragmentPath")?;
+    let drop_ins = read("DropInPaths")?;
+    let reload = read("NeedDaemonReload")?;
+    if !matches!(reload, "yes" | "no") {
+        return Err("Service reload status unavailable".into());
+    }
+    let loaded = load == "loaded";
+    if (!result.success && load != "not-found") || !matches!(load, "loaded" | "not-found") {
         return Err("systemd user service status unavailable".into());
     }
-    Ok((
-        matches!(active, "active" | "activating" | "deactivating"),
-        enabled == "enabled",
-    ))
+    let matches = if loaded {
+        p.file.as_ref().is_some_and(|f| Path::new(fragment) == f) && drop_ins.is_empty()
+    } else {
+        fragment.is_empty() && drop_ins.is_empty() && matches!(active, "inactive" | "failed")
+    };
+    if !matches!(enabled, "enabled" | "disabled" | "" | "not-found") {
+        return Err("Unsupported systemd enablement state".into());
+    }
+    let state = match active {
+        "active" if sub == "running" => "running",
+        "active" => "active_not_running",
+        "inactive" => "inactive",
+        "failed" => "failed",
+        "activating" => "activating",
+        "deactivating" => "deactivating",
+        "reloading" => "reloading",
+        _ => return Err("Unrecognized systemd service state".into()),
+    };
+    let diagnostic = if !matches {
+        Some("service_definition_conflict")
+    } else if !loaded {
+        Some("not_loaded")
+    } else if reload == "yes" {
+        Some("reload_required")
+    } else if active == "failed" {
+        // Only classify known failure results; never expose command output.
+        Some(match read("Result")? {
+            "exit-code" => "worker_exit",
+            "start-limit-hit" => "start_limit",
+            "timeout" | "watchdog" => "worker_timeout",
+            "signal" | "core-dump" => "worker_signal",
+            _ => "worker_failed",
+        })
+    } else if state == "active_not_running" {
+        Some("worker_not_running")
+    } else if state == "inactive" && enabled == "enabled" {
+        Some("enabled_not_running")
+    } else if state == "inactive" {
+        Some("not_enabled")
+    } else {
+        None
+    };
+    Ok(LinuxService {
+        state: state.into(),
+        enabled: enabled == "enabled",
+        loaded,
+        matches,
+        needs_reload: reload == "yes",
+        diagnostic: diagnostic.map(str::to_owned),
+    })
 }
+fn linux_manage(p: &Plan, action: &str, execute: &Executor<'_>) -> Result<Status> {
+    let registered = match matches(p)? {
+        Some(false) => {
+            if action == "status" {
+                return Ok(unavailable(true, false, "service_definition_conflict"));
+            }
+            return Err("Existing startup file conflicts; no change".into());
+        }
+        Some(true) => true,
+        None => false,
+    };
+    let mut service = match linux_inspect(p, execute) {
+        Ok(s) => s,
+        Err(_) if action == "status" => {
+            return Ok(unavailable(registered, false, "service_status_unavailable"));
+        }
+        Err(_) => return Err("systemd user service status unavailable; no change".into()),
+    };
+    if !service.matches
+        || (!registered && (service.loaded || service.enabled || !service.stopped()))
+    {
+        if action == "status" {
+            return Ok(unavailable(
+                registered,
+                false,
+                "service_definition_conflict",
+            ));
+        }
+        return Err("Existing startup service conflicts; no change".into());
+    }
+    if action == "status" {
+        return Ok(service.status(registered, None));
+    }
+    let file = p.file.as_ref().ok_or("File required")?;
+    if action == "disable" {
+        if registered {
+            require(linux_command(
+                execute,
+                &["--user", "disable", "--now", &p.name],
+            )?)?;
+            let s = linux_inspect(p, execute)?;
+            if !s.stopped() || s.enabled || !s.matches || matches(p)? != Some(true) {
+                return Err("Startup state changed; no file removal".into());
+            }
+            fs::remove_file(file)?;
+            require(linux_command(execute, &["--user", "daemon-reload"])?)?;
+        }
+        return Ok(Status {
+            configured: false,
+            matches: false,
+            state: "removed".into(),
+            enabled: Some(false),
+            diagnostic: None,
+        });
+    }
+    if action == "enable" && !registered {
+        ensure_dir(p, true)?;
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        opts.open(file)?
+            .write_all(p.content.as_deref().ok_or("Content required")?.as_bytes())?;
+    }
+    if matches(p)? != Some(true) {
+        return Err("Matching BranchMint startup file required; no start".into());
+    }
+    // Reload only after explicit local consent. Verify that systemd actually
+    // loaded our exact file with no drop-in overriding its executable.
+    if !service.loaded || service.needs_reload || action == "enable" {
+        require(linux_command(execute, &["--user", "daemon-reload"])?)?;
+        service = linux_inspect(p, execute)?;
+    }
+    if !service.loaded || !service.matches || service.needs_reload || matches(p)? != Some(true) {
+        return Err("Service definition could not be verified; no start".into());
+    }
+    let args = match action {
+        "enable" => vec!["--user", "enable", "--now", &p.name],
+        "start" if service.stopped() => vec!["--user", "start", &p.name],
+        "restart" if service.running() || service.state == "active_not_running" => {
+            vec!["--user", "restart", &p.name]
+        }
+        _ => return Err("Service state changed; check status and review again".into()),
+    };
+    let success = linux_command(execute, &args)?.success;
+    let service = linux_inspect(p, execute)?;
+    if !service.matches || matches(p)? != Some(true) {
+        return Err("Service status changed; check status before retrying".into());
+    }
+    let failed = !success || (action == "enable" && !service.enabled);
+    let diagnostic = if failed && service.diagnostic.is_none() {
+        Some("operation_failed")
+    } else {
+        None
+    };
+    Ok(service.status(true, diagnostic))
+}
+
 fn unix_manage(p: &Plan, action: &str, execute: &Executor<'_>) -> Result<Status> {
     let matched = matches(p)?;
     if matched == Some(false) {
@@ -374,6 +585,8 @@ fn unix_manage(p: &Plan, action: &str, execute: &Executor<'_>) -> Result<Status>
             configured: matched == Some(true),
             matches: matched == Some(true),
             state: if active { "active" } else { "inactive" }.into(),
+            enabled: Some(enabled),
+            diagnostic: None,
         });
     }
     let file = p.file.as_ref().ok_or("File required")?;
@@ -425,6 +638,8 @@ fn unix_manage(p: &Plan, action: &str, execute: &Executor<'_>) -> Result<Status>
             configured: true,
             matches: true,
             state: "active".into(),
+            enabled: Some(true),
+            diagnostic: None,
         });
     }
     if matched == Some(true) {
@@ -463,6 +678,8 @@ fn unix_manage(p: &Plan, action: &str, execute: &Executor<'_>) -> Result<Status>
         configured: false,
         matches: false,
         state: "removed".into(),
+        enabled: Some(false),
+        diagnostic: None,
     })
 }
 pub fn manage(p: &Plan, action: &str, confirmation: &str) -> Result<Status> {
@@ -474,12 +691,19 @@ fn manage_with(
     confirmation: &str,
     execute: &Executor<'_>,
 ) -> Result<Status> {
-    if !matches!(action, "status" | "enable" | "disable") {
+    if !matches!(
+        action,
+        "status" | "enable" | "disable" | "start" | "restart"
+    ) || (matches!(action, "start" | "restart") && p.platform != "linux")
+    {
         return Err("Invalid startup action".into());
     }
     if action != "status" && confirmation != format!("{} BRANCHMINT STARTUP", action.to_uppercase())
     {
         return Err("Startup confirmation mismatch".into());
+    }
+    if p.platform == "linux" {
+        return linux_manage(p, action, execute);
     }
     if p.platform != "windows" {
         return unix_manage(p, action, execute);
@@ -573,12 +797,20 @@ mod tests {
                 };
                 if platform == "linux" {
                     match args[1] {
-                        "is-active" => {
-                            result.stdout = if active.get() { "active" } else { "inactive" }.into();
-                        }
-                        "is-enabled" => {
-                            result.stdout =
-                                if active.get() { "enabled" } else { "disabled" }.into();
+                        "show" => {
+                            let file = p.file.as_ref().unwrap();
+                            result.stdout = format!(
+                                "LoadState={}\nActiveState={}\nSubState={}\nUnitFileState={}\nResult=success\nExecMainStatus=0\nFragmentPath={}\nDropInPaths=\nNeedDaemonReload=no\n",
+                                if file.exists() { "loaded" } else { "not-found" },
+                                if active.get() { "active" } else { "inactive" },
+                                if active.get() { "running" } else { "dead" },
+                                if active.get() { "enabled" } else { "disabled" },
+                                if file.exists() {
+                                    file.to_str().unwrap()
+                                } else {
+                                    ""
+                                }
+                            );
                         }
                         "enable" => active.set(true),
                         "disable" => active.set(false),
@@ -639,5 +871,104 @@ mod tests {
                 .configured
         );
         assert!(checked.get());
+    }
+    #[test]
+    fn linux_status_distinguishes_registration_enablement_and_recovery() {
+        use std::cell::{Cell, RefCell};
+        let temp = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(temp.path()).unwrap();
+        let exe = root.join("branchmint-native");
+        fs::write(&exe, b"fixture").unwrap();
+        let p = build("linux", exe, root.clone(), Some(root), Some(1001), None).unwrap();
+        ensure_dir(&p, true).unwrap();
+        let file = p.file.as_ref().unwrap();
+        fs::write(file, p.content.as_deref().unwrap()).unwrap();
+        let active = Cell::new("inactive");
+        let enabled = Cell::new("enabled");
+        let result = Cell::new("success");
+        let conflict = Cell::new(false);
+        let unavailable = Cell::new(false);
+        let commands = RefCell::new(Vec::new());
+        let mock = |command: &Path, args: &[&str], _: Option<&str>| {
+            assert_eq!(command, Path::new("/usr/bin/systemctl"));
+            assert_eq!(args[0], "--user");
+            commands.borrow_mut().push(args[1].to_string());
+            let mut out = Output {
+                success: true,
+                stdout: String::new(),
+                stderr: String::new(),
+            };
+            match args[1] {
+                "show" => {
+                    if unavailable.get() {
+                        out.success = false;
+                        out.stderr = "Private bus failure details".into();
+                    } else {
+                        out.stdout = format!(
+                            "LoadState=loaded\nActiveState={}\nSubState={}\nUnitFileState={}\nResult={}\nExecMainStatus=1\nFragmentPath={}\nDropInPaths={}\nNeedDaemonReload=no\n",
+                            active.get(),
+                            if active.get() == "active" {
+                                "running"
+                            } else {
+                                "dead"
+                            },
+                            enabled.get(),
+                            result.get(),
+                            file.to_str().unwrap(),
+                            if conflict.get() {
+                                "/private/override.conf"
+                            } else {
+                                ""
+                            }
+                        );
+                    }
+                }
+                "start" | "restart" => active.set("active"),
+                _ => panic!("Unexpected service mutation"),
+            }
+            Ok(out)
+        };
+        let status = manage_with(&p, "status", "", &mock).unwrap();
+        assert!(status.configured && status.matches && status.enabled == Some(true));
+        assert_eq!(status.state, "inactive");
+        assert_eq!(status.diagnostic.as_deref(), Some("enabled_not_running"));
+        active.set("failed");
+        result.set("exit-code");
+        let status = manage_with(&p, "status", "", &mock).unwrap();
+        assert_eq!(status.state, "failed");
+        assert_eq!(status.diagnostic.as_deref(), Some("worker_exit"));
+        assert!(manage_with(&p, "start", "wrong", &mock).is_err());
+        assert!(!commands.borrow().iter().any(|x| x == "start"));
+        let status = manage_with(&p, "start", "START BRANCHMINT STARTUP", &mock).unwrap();
+        assert_eq!(status.state, "running");
+        let status = manage_with(&p, "restart", "RESTART BRANCHMINT STARTUP", &mock).unwrap();
+        assert_eq!(status.state, "running");
+        enabled.set("disabled");
+        active.set("inactive");
+        let status = manage_with(&p, "status", "", &mock).unwrap();
+        assert!(status.configured && status.enabled == Some(false));
+        assert_eq!(status.diagnostic.as_deref(), Some("not_enabled"));
+        conflict.set(true);
+        let status = manage_with(&p, "status", "", &mock).unwrap();
+        assert!(!status.matches);
+        let before = commands.borrow().iter().filter(|x| *x == "start").count();
+        assert!(manage_with(&p, "start", "START BRANCHMINT STARTUP", &mock).is_err());
+        assert_eq!(
+            commands.borrow().iter().filter(|x| *x == "start").count(),
+            before
+        );
+        conflict.set(false);
+        unavailable.set(true);
+        let status = manage_with(&p, "status", "", &mock).unwrap();
+        assert_eq!(status.state, "unavailable");
+        assert_eq!(
+            status.diagnostic.as_deref(),
+            Some("service_status_unavailable")
+        );
+        assert!(
+            !serde_json::to_string(&status)
+                .unwrap()
+                .contains("Private bus failure")
+        );
     }
 }

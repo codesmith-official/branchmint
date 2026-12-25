@@ -1,0 +1,85 @@
+{
+  "baseline": {
+    "psr/log": "3.0.0",
+    "psr/container": "2.0.2"
+  },
+  "updated": {
+    "psr/log": "3.0.2",
+    "psr/container": "2.0.2"
+  },
+  "manifest_only_selected_exact": true,
+  "unselected_lock_entry_unchanged": true,
+  "exact_official_source_dist_graph_metadata": {
+    "psr/container@2.0.2": {
+      "source": {
+        "type": "git",
+        "url": "https://github.com/php-fig/container.git",
+        "reference": "c71ecc56dfe541dbd90c5360474fbc405f8d5963"
+      },
+      "dist": {
+        "type": "zip",
+        "url": "https://api.github.com/repos/php-fig/container/zipball/c71ecc56dfe541dbd90c5360474fbc405f8d5963",
+        "reference": "c71ecc56dfe541dbd90c5360474fbc405f8d5963",
+        "shasum": ""
+      },
+      "require": {
+        "php": ">=7.4.0"
+      },
+      "extra": {
+        "branch-alias": {
+          "dev-master": "2.0.x-dev"
+        }
+      }
+    },
+    "psr/log@3.0.0": {
+      "source": {
+        "type": "git",
+        "url": "https://github.com/php-fig/log.git",
+        "reference": "fe5ea303b0887d5caefd3d431c3e61ad47037001"
+      },
+      "dist": {
+        "type": "zip",
+        "url": "https://api.github.com/repos/php-fig/log/zipball/fe5ea303b0887d5caefd3d431c3e61ad47037001",
+        "reference": "fe5ea303b0887d5caefd3d431c3e61ad47037001",
+        "shasum": ""
+      },
+      "require": {
+        "php": ">=8.0.0"
+      },
+      "extra": {
+        "branch-alias": {
+          "dev-master": "3.x-dev"
+        }
+      }
+    },
+    "psr/log@3.0.2": {
+      "source": {
+        "type": "git",
+        "url": "https://github.com/php-fig/log.git",
+        "reference": "f16e1d5863e37f8d8c2a01719f5b34baa2b714d3"
+      },
+      "dist": {
+        "type": "zip",
+        "url": "https://api.github.com/repos/php-fig/log/zipball/f16e1d5863e37f8d8c2a01719f5b34baa2b714d3",
+        "reference": "f16e1d5863e37f8d8c2a01719f5b34baa2b714d3",
+        "shasum": ""
+      },
+      "require": {
+        "php": ">=8.0.0"
+      },
+      "extra": {
+        "branch-alias": {
+          "dev-master": "3.x-dev"
+        }
+      }
+    }
+  },
+  "sha256": {
+    "baseline-composer.json": "8674fa1d95fcdfafcd16d55cf0292a44327f922fd60fd80e223ddc6033df84d5",
+    "baseline-composer.lock": "7c59b7566031a9fd680806f2475b7205130b156d2886b69b874ecf1eb8726341",
+    "composer.json": "64a179f4f6621d88198c4286b6d64ca3d925844ed4d26f79feff78f5d772784e",
+    "composer.lock": "db032ec24a284a2f496771ca4e67dd32baecdc91dd3c33211af2c907895417c8",
+    "metadata/psr-log.full.json": "067dbf3caa35d710e58083258bd6dde4cfe7433e8c312501434aa9ff81baa0cd",
+    "metadata/psr-container.full.json": "486ed703f1feb86ca20818c41426abccbeff43827f0edc4da69cb26491fecdba"
+  }
+}

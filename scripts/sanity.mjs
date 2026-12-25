@@ -42,7 +42,7 @@ try{
  run(process.execPath,[path.join(root,'node_modules','typescript','bin','tsc'),'--project','tsconfig.json','--noEmit']);
  run(process.execPath,[path.join(root,'node_modules','typescript','bin','tsc'),'--project','apps/portal/tsconfig.json','--noEmit']);
  run(process.execPath,[path.join(root,'node_modules','vite','bin','vite.js'),'build'],{cwd:path.join(root,'apps','portal')});
- run(process.execPath,['--test']);
+ run(process.execPath,[path.join(root,'scripts','test.mjs')]);
  if(live)run(process.execPath,['--test','integration/live.mjs']);
  // Native migration is gated in the same pre-push check as the JS reference.
  run(process.execPath,[path.join(root,'native','check.mjs'),...(live?['--live']:[])]);

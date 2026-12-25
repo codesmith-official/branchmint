@@ -1,0 +1,112 @@
+{
+  "psr/container": {
+    "package": {
+      "name": "psr/container",
+      "versions": {
+        "2.0.2": {
+          "autoload": {
+            "psr-4": {
+              "Psr\\Container\\": "src/"
+            }
+          },
+          "dist": {
+            "reference": "c71ecc56dfe541dbd90c5360474fbc405f8d5963",
+            "shasum": "",
+            "type": "zip",
+            "url": "https://api.github.com/repos/php-fig/container/zipball/c71ecc56dfe541dbd90c5360474fbc405f8d5963"
+          },
+          "extra": {
+            "branch-alias": {
+              "dev-master": "2.0.x-dev"
+            }
+          },
+          "name": "psr/container",
+          "published-time": "2021-11-05T16:53:27+00:00",
+          "require": {
+            "php": ">=7.4.0"
+          },
+          "source": {
+            "reference": "c71ecc56dfe541dbd90c5360474fbc405f8d5963",
+            "type": "git",
+            "url": "https://github.com/php-fig/container.git"
+          },
+          "time": "2021-11-05T16:47:00+00:00",
+          "type": "library",
+          "version": "2.0.2",
+          "version_normalized": "2.0.2.0"
+        }
+      }
+    }
+  },
+  "psr/log": {
+    "package": {
+      "name": "psr/log",
+      "versions": {
+        "3.0.0": {
+          "autoload": {
+            "psr-4": {
+              "Psr\\Log\\": "src"
+            }
+          },
+          "dist": {
+            "reference": "fe5ea303b0887d5caefd3d431c3e61ad47037001",
+            "shasum": "",
+            "type": "zip",
+            "url": "https://api.github.com/repos/php-fig/log/zipball/fe5ea303b0887d5caefd3d431c3e61ad47037001"
+          },
+          "extra": {
+            "branch-alias": {
+              "dev-master": "3.x-dev"
+            }
+          },
+          "name": "psr/log",
+          "published-time": "2021-07-14T16:46:29+00:00",
+          "require": {
+            "php": ">=8.0.0"
+          },
+          "source": {
+            "reference": "fe5ea303b0887d5caefd3d431c3e61ad47037001",
+            "type": "git",
+            "url": "https://github.com/php-fig/log.git"
+          },
+          "time": "2021-07-14T16:46:02+00:00",
+          "type": "library",
+          "version": "3.0.0",
+          "version_normalized": "3.0.0.0"
+        },
+        "3.0.2": {
+          "autoload": {
+            "psr-4": {
+              "Psr\\Log\\": "src"
+            }
+          },
+          "dist": {
+            "reference": "f16e1d5863e37f8d8c2a01719f5b34baa2b714d3",
+            "shasum": "",
+            "type": "zip",
+            "url": "https://api.github.com/repos/php-fig/log/zipball/f16e1d5863e37f8d8c2a01719f5b34baa2b714d3"
+          },
+          "extra": {
+            "branch-alias": {
+              "dev-master": "3.x-dev"
+            }
+          },
+          "name": "psr/log",
+          "published-time": "2024-09-11T13:21:14+00:00",
+          "require": {
+            "php": ">=8.0.0"
+          },
+          "source": {
+            "reference": "f16e1d5863e37f8d8c2a01719f5b34baa2b714d3",
+            "type": "git",
+            "url": "https://github.com/php-fig/log.git"
+          },
+          "time": "2024-09-11T13:17:53+00:00",
+          "type": "library",
+          "version": "3.0.2",
+          "version_normalized": "3.0.2.0"
+        }
+      }
+    }
+  }
+}

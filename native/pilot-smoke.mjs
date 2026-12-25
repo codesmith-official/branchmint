@@ -14,6 +14,10 @@ const binary=path.join(pkg,'bin',name),assets=path.join(desktop??pkg,'apps','por
 const portalBinary=desktop?path.join(desktop,'server','branchmint'+(platform==='windows'?'.exe':'')):binary;
 assert.equal(crypto.createHash('sha256').update(fs.readFileSync(binary)).digest('hex'),fs.readFileSync(binary+'.sha256','utf8').trim());
 const version=JSON.parse(fs.readFileSync(path.join(pkg,'.claude-plugin','plugin.json'),'utf8')).version;
+const localCatalog=JSON.parse(fs.readFileSync(path.join(pkg,'.claude-plugin','marketplace.json'),'utf8'));
+assert.equal(localCatalog.name,'codesmith');
+assert.deepEqual(localCatalog.plugins,[{name:'branchmint',source:'./',description:'Local-first branch-aware dependency maintenance',version}]);
+
 assert.equal(execFileSync(binary,['--version'],{encoding:'utf8',windowsHide:true}).trim(),'BranchMint '+version);
 for(const legal of ['LICENSE','THIRD-PARTY-NOTICES.md']){assert(fs.statSync(path.join(pkg,legal)).size>0);if(desktop)assert.deepEqual(fs.readFileSync(path.join(desktop,legal)),fs.readFileSync(path.join(pkg,legal)));}
 const codexManifest=JSON.parse(fs.readFileSync(path.join(pkg,'.codex-plugin','plugin.json'),'utf8'));

@@ -1,0 +1,259 @@
+{
+  "log-300": {
+    "package": "psr/log",
+    "version": "3.0.0",
+    "source_ref": "fe5ea303b0887d5caefd3d431c3e61ad47037001",
+    "tree": "a16ff2befc9b130dc99ba2a1e84de1f374c7fd62",
+    "official_dist_url": "https://api.github.com/repos/php-fig/log/zipball/fe5ea303b0887d5caefd3d431c3e61ad47037001",
+    "official_dist_shasum": "",
+    "verified_download_sha256": "bbc23516c85615f2f85b707bc10ba26e62033e2afd696e075575b68dc6e31928",
+    "independently_generated_archive_sha256": "27a3301ac00734ee32822c85f60ec2b706569e620480f387e774fc74318a9d28",
+    "export_ignored": [
+      ".gitattributes",
+      ".gitignore"
+    ],
+    "files": {
+      "LICENSE": {
+        "sha256": "6e944907067bae93c00a9f2ad51032243820b22df34b77c77690d46cb2e98e24",
+        "git_blob": "474c952b4b50c761c9b031f410ac0dfbc1daac4c",
+        "git_mode": "100644",
+        "size": 1085,
+        "archive_mode": "0:0:0"
+      },
+      "README.md": {
+        "sha256": "4f2bc231e87cda248b1fa2aef7a930045f3e95f89ee46ff579188d2489372954",
+        "git_blob": "a9f20c437b385e5afab15096bde84c51e31bc812",
+        "git_mode": "100644",
+        "size": 1346,
+        "archive_mode": "0:0:0"
+      },
+      "composer.json": {
+        "sha256": "1f8dfc72d50f452d0795681fde72b7c008eedd4fcbca482b70a35401c9fbb661",
+        "git_blob": "879fc6f53bb5300b2f86596eb0ea0bdd573040f5",
+        "git_mode": "100644",
+        "size": 555,
+        "archive_mode": "0:0:0"
+      },
+      "src/AbstractLogger.php": {
+        "sha256": "84c69c6cc60fd805eb525daa79bd04a8d0b73e52776e1a0c2a9e666b37b4512e",
+        "git_blob": "d60a091affaef37636c2e19962c167fe2a626f1d",
+        "git_mode": "100644",
+        "size": 414,
+        "archive_mode": "0:0:0"
+      },
+      "src/InvalidArgumentException.php": {
+        "sha256": "403c6def4d4199a12cb4a54e804c7d29405968871366500f72d6f3ea401bfc64",
+        "git_blob": "67f852d1dbc660ba05e703fe9b727727da2b3f78",
+        "git_mode": "100644",
+        "size": 96,
+        "archive_mode": "0:0:0"
+      },
+      "src/LogLevel.php": {
+        "sha256": "9f2520b22945ce1599c4fedba0a4c75985f172ca86cdf386766ebb8b2363768c",
+        "git_blob": "9cebcace652f5bc52ee4c20497162df4ef00b16d",
+        "git_mode": "100644",
+        "size": 336,
+        "archive_mode": "0:0:0"
+      },
+      "src/LoggerAwareInterface.php": {
+        "sha256": "dda2a40d726771b644427165de6e2099efe7b6673a554ed2a1a1487fc9c3bff9",
+        "git_blob": "cc46a95147cdde1bbcb86d792318640ddc971907",
+        "git_mode": "100644",
+        "size": 303,
+        "archive_mode": "0:0:0"
+      },
+      "src/LoggerAwareTrait.php": {
+        "sha256": "bf9a3cca73303f2c0a7245b7351dd89a4bed6aee63a35ba2e3eec0ff377d1bcd",
+        "git_blob": "4fb57a29226317fa457ef12b1dfb1053398501bc",
+        "git_mode": "100644",
+        "size": 432,
+        "archive_mode": "0:0:0"
+      },
+      "src/LoggerInterface.php": {
+        "sha256": "7976a843a4f5f934140e4143136462b9a505d58f82c4f61b2a9ad6d6e9a0189d",
+        "git_blob": "b3a24b5f7e9d6d9b09680cee1491ceff9ee973b6",
+        "git_mode": "100644",
+        "size": 3393,
+        "archive_mode": "0:0:0"
+      },
+      "src/LoggerTrait.php": {
+        "sha256": "3031c2a872fc13c63106fdc625d5e64181fff65fc7d29c1dba698f8f0588d725",
+        "git_blob": "9c8733f957fdf7dd1737de7d42e570431ab60380",
+        "git_mode": "100644",
+        "size": 3703,
+        "archive_mode": "0:0:0"
+      },
+      "src/NullLogger.php": {
+        "sha256": "b6e81ac620cd55205acc7d6c65d5ed9b0629f8bd108ab23c0b86736bc973dd85",
+        "git_blob": "c1cc3c0692a2f64d306dda1596dc43ca92698a65",
+        "git_mode": "100644",
+        "size": 738,
+        "archive_mode": "0:0:0"
+      }
+    },
+    "commit_sha1_recomputed": true,
+    "git_fsck_strict": true,
+    "zip_paths_types_blob_bytes_verified": true
+  },
+  "log-302": {
+    "package": "psr/log",
+    "version": "3.0.2",
+    "source_ref": "f16e1d5863e37f8d8c2a01719f5b34baa2b714d3",
+    "tree": "ddf3181ae3c327033967b95bb7b718621ceed5b4",
+    "official_dist_url": "https://api.github.com/repos/php-fig/log/zipball/f16e1d5863e37f8d8c2a01719f5b34baa2b714d3",
+    "official_dist_shasum": "",
+    "verified_download_sha256": "1e8dcf2df933fc3440b29146c5ca4e93ece51c5c7a9ac9653d926ec971c90892",
+    "independently_generated_archive_sha256": "b2b3ddbab62f0155b38d054600b3d4a19c9584f9113d50fa463a01225b813c1b",
+    "export_ignored": [
+      ".gitattributes",
+      ".gitignore"
+    ],
+    "files": {
+      "LICENSE": {
+        "sha256": "6e944907067bae93c00a9f2ad51032243820b22df34b77c77690d46cb2e98e24",
+        "git_blob": "474c952b4b50c761c9b031f410ac0dfbc1daac4c",
+        "git_mode": "100644",
+        "size": 1085,
+        "archive_mode": "0:0:0"
+      },
+      "README.md": {
+        "sha256": "4f2bc231e87cda248b1fa2aef7a930045f3e95f89ee46ff579188d2489372954",
+        "git_blob": "a9f20c437b385e5afab15096bde84c51e31bc812",
+        "git_mode": "100644",
+        "size": 1346,
+        "archive_mode": "0:0:0"
+      },
+      "composer.json": {
+        "sha256": "1f8dfc72d50f452d0795681fde72b7c008eedd4fcbca482b70a35401c9fbb661",
+        "git_blob": "879fc6f53bb5300b2f86596eb0ea0bdd573040f5",
+        "git_mode": "100644",
+        "size": 555,
+        "archive_mode": "0:0:0"
+      },
+      "src/AbstractLogger.php": {
+        "sha256": "84c69c6cc60fd805eb525daa79bd04a8d0b73e52776e1a0c2a9e666b37b4512e",
+        "git_blob": "d60a091affaef37636c2e19962c167fe2a626f1d",
+        "git_mode": "100644",
+        "size": 414,
+        "archive_mode": "0:0:0"
+      },
+      "src/InvalidArgumentException.php": {
+        "sha256": "403c6def4d4199a12cb4a54e804c7d29405968871366500f72d6f3ea401bfc64",
+        "git_blob": "67f852d1dbc660ba05e703fe9b727727da2b3f78",
+        "git_mode": "100644",
+        "size": 96,
+        "archive_mode": "0:0:0"
+      },
+      "src/LogLevel.php": {
+        "sha256": "9f2520b22945ce1599c4fedba0a4c75985f172ca86cdf386766ebb8b2363768c",
+        "git_blob": "9cebcace652f5bc52ee4c20497162df4ef00b16d",
+        "git_mode": "100644",
+        "size": 336,
+        "archive_mode": "0:0:0"
+      },
+      "src/LoggerAwareInterface.php": {
+        "sha256": "076efac38ab493f4fc3e701cce9a2641135048f2bf0407b322c45712ef73813c",
+        "git_blob": "062187057d51d3c2d31815030c01a4125cd729d2",
+        "git_mode": "100644",
+        "size": 231,
+        "archive_mode": "0:0:0"
+      },
+      "src/LoggerAwareTrait.php": {
+        "sha256": "eb114e265de2d1c8c1190b0fa9cb5f8a25e262a46d1d28d1aa02f01aaf025c64",
+        "git_blob": "85104dbc19e34fb21f086180bb75106c629fd4e9",
+        "git_mode": "100644",
+        "size": 347,
+        "archive_mode": "0:0:0"
+      },
+      "src/LoggerInterface.php": {
+        "sha256": "05aecbaded98967719d76a058ea27465ffae03b7800dc36049e1ed23c825e6b3",
+        "git_blob": "cb4cf648b40f393323600e077b226c97ca2bb188",
+        "git_mode": "100644",
+        "size": 2770,
+        "archive_mode": "0:0:0"
+      },
+      "src/LoggerTrait.php": {
+        "sha256": "c854406af9c4706980e93183b5f37fa9cca523df9bb1019a927f8e4713834172",
+        "git_blob": "a5d9980b6fa40257c5d504fa112038910fd74717",
+        "git_mode": "100644",
+        "size": 2755,
+        "archive_mode": "0:0:0"
+      },
+      "src/NullLogger.php": {
+        "sha256": "22fbb348f7b25259ca801f595fc9aa22b9f035a44e7899687bd89bf4070d78c8",
+        "git_blob": "de0561e2ae9c17bc596c7e2d00b64d3ee9e8cc52",
+        "git_mode": "100644",
+        "size": 643,
+        "archive_mode": "0:0:0"
+      }
+    },
+    "commit_sha1_recomputed": true,
+    "git_fsck_strict": true,
+    "zip_paths_types_blob_bytes_verified": true
+  },
+  "container-202": {
+    "package": "psr/container",
+    "version": "2.0.2",
+    "source_ref": "c71ecc56dfe541dbd90c5360474fbc405f8d5963",
+    "tree": "c16e6dacef50f928af6fdb6f4fc920f3b218a0f4",
+    "official_dist_url": "https://api.github.com/repos/php-fig/container/zipball/c71ecc56dfe541dbd90c5360474fbc405f8d5963",
+    "official_dist_shasum": "",
+    "verified_download_sha256": "3111f5b69d3a0f690f5f92d7aeacfb247f5ebd3c175088cce4b098e5d1b06ad7",
+    "independently_generated_archive_sha256": "18805fac72bda863c4f10d94a7bdd28902a8c5b9c750385706c41f926b33f32f",
+    "export_ignored": [],
+    "files": {
+      ".gitignore": {
+        "sha256": "656e38af54a18b360d1aa51c3728fcb2448444b7aa8bf8ef16afa2ae960c9fb4",
+        "git_blob": "b2395aa05541e1e90c84bdc3ce67115c8b84c385",
+        "git_mode": "100644",
+        "size": 37,
+        "archive_mode": "0:0:0"
+      },
+      "LICENSE": {
+        "sha256": "0688ee39285c33067ad77d82349cdacb5569756bea4398b34bb223af9e57f1c0",
+        "git_blob": "2877a4894ee539cf6ead668a1ea696823d506687",
+        "git_mode": "100644",
+        "size": 1145,
+        "archive_mode": "0:0:0"
+      },
+      "README.md": {
+        "sha256": "ccea7f7d8bd4d70686721b6460de8e611928c2a9687153969bd49db726d4c182",
+        "git_blob": "1b9d9e5708ad387080dcde0d74585c15647733d6",
+        "git_mode": "100644",
+        "size": 578,
+        "archive_mode": "0:0:0"
+      },
+      "composer.json": {
+        "sha256": "56578be478733c8040dfe22a98c56ab63fa853eec024490ef6704b321844c222",
+        "git_blob": "baf6cd1a03befcff9914bda038c27edb5342e7a4",
+        "git_mode": "100644",
+        "size": 655,
+        "archive_mode": "0:0:0"
+      },
+      "src/ContainerExceptionInterface.php": {
+        "sha256": "ad5fc7651b5924e68578c60447314a044ee7bd1d69f1d3209b20010d411c0c5e",
+        "git_blob": "0f213f2fed52688e30b4e3c2445201a42e932bdd",
+        "git_mode": "100644",
+        "size": 184,
+        "archive_mode": "0:0:0"
+      },
+      "src/ContainerInterface.php": {
+        "sha256": "8c8f8d1a3dececb5f09514a35f7ad01afa5674faa2d08834bcbe5921a9f2e35b",
+        "git_blob": "b2cad40153358d09f18631ac5044fa47ceb8d8fa",
+        "git_mode": "100644",
+        "size": 1046,
+        "archive_mode": "0:0:0"
+      },
+      "src/NotFoundExceptionInterface.php": {
+        "sha256": "05937efdba3dcd06a130330d46dafe6f7675a2ae4facde87cf4bfe15f3509f43",
+        "git_blob": "650bf464eb554870d9f983ee5f636e7d3789001b",
+        "git_mode": "100644",
+        "size": 158,
+        "archive_mode": "0:0:0"
+      }
+    },
+    "commit_sha1_recomputed": true,
+    "git_fsck_strict": true,
+    "zip_paths_types_blob_bytes_verified": true
+  }
+}

@@ -1,6 +1,6 @@
 {
   "name": "branchmint",
-  "version": "0.1.0-alpha.4",
+  "version": "0.1.0-alpha.6",
   "description": "Local-first branch-aware dependency maintenance, guided setup and human-approved updates.",
   "author": {
     "name": "CodeSmith"

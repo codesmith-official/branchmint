@@ -310,8 +310,8 @@ test('Windows DPAPI vault encrypts synthetic provider values and prevents wrong 
  assert.throws(()=>vault.save(r,rotated,{confirmation:'SAVE CONNECTION fixture-ref'}),/already exists/);
  vault.save(r,rotated,{confirmation:'ROTATE CONNECTION fixture-ref',replace:true});assert.equal(vault.resolve(r),rotated);assert(!fs.readFileSync(f,'utf8').includes(rotated));
  assert.throws(()=>vault.remove(r,'yes'),/confirmation mismatch/);assert.equal(vault.remove(r,'REMOVE CONNECTION fixture-ref').configured,false);assert(!fs.existsSync(f));
- const email={channel:'email',destination:'fixture@example.invalid',role:'developer',connectionRef:'fixture-smtp'},smtp=JSON.stringify({host:'smtp.example.invalid',port:587,user:'fixture@example.invalid',password:'synthetic password',from:'fixture@example.invalid'});
- vault.save(email,smtp,{confirmation:'SAVE CONNECTION fixture-smtp'});assert.equal(vault.resolve(email),smtp);assert(!fs.readFileSync(vault.file(email.connectionRef),'utf8').includes('synthetic password'));vault.remove(email,'REMOVE CONNECTION fixture-smtp');
+ const email={channel:'email',destination:'fixture@example.invalid',role:'developer',connectionRef:'fixture-smtp'},smtp=JSON.stringify({host:'smtp.example.invalid',port:587,user:'fixture@example.invalid',password:'fixture-only-example-credential-2',from:'fixture@example.invalid'});
+ vault.save(email,smtp,{confirmation:'SAVE CONNECTION fixture-smtp'});assert.equal(vault.resolve(email),smtp);assert(!fs.readFileSync(vault.file(email.connectionRef),'utf8').includes('fixture-only-example-credential-2'));vault.remove(email,'REMOVE CONNECTION fixture-smtp');
  const matrix={channel:'matrix',destination:'!room:example.invalid',role:'developer',connectionRef:'fixture-matrix'},matrixSecret=JSON.stringify({homeserver:'https://matrix.example.invalid',accessToken:'fixture-matrix-token',unencryptedRoom:true});
  vault.save(matrix,matrixSecret,{confirmation:'SAVE CONNECTION fixture-matrix'});assert.equal(vault.resolve(matrix),matrixSecret);vault.remove(matrix,'REMOVE CONNECTION fixture-matrix');
  assert.equal(fs.realpathSync.native(vault.dir),path.join(fs.realpathSync.native(tmp),'state','connections'));
@@ -330,7 +330,7 @@ test('transport selection is bound to displayed project configuration and unsupp
 
 test('TLS SMTP adapter requires protected exact address and public pinned mail host; synthetic outcomes conservative',async()=>{
  const recipient={channel:'email',destination:'recipient@example.invalid',role:'developer',connectionRef:'mail-test'};
- const c={host:'smtp.example.invalid',port:587,user:'sender@example.invalid',password:'fixture only synthetic password',from:'sender@example.invalid'};
+ const c={host:'smtp.example.invalid',port:587,user:'sender@example.invalid',password:'fixture-only-example-credential-1',from:'sender@example.invalid'};
  const secret=JSON.stringify(c),req={recipient,payload:renderChannelPreview('email','Fixture','No recipient test'),attemptId:'fixture',signal:new AbortController().signal};
  const optionsSeen=[],messages=[],closed=[];
  const factory=options=>{optionsSeen.push(options);return {close:()=>closed.push(true),sendMail:async msg=>{messages.push(msg);return {accepted:[recipient.destination],rejected:[]}}}};

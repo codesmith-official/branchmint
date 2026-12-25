@@ -153,10 +153,16 @@ pub struct WorkerTick {
     pub scans: Vec<scheduler::Tick>,
     pub deliveries: Vec<DispatchResult>,
     pub delivery_errors: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_release: Option<String>,
 }
 /// An installed and explicitly started local worker is the only production
 /// caller. No background service is registered by this function itself.
 pub fn worker_tick(store: &Store, vault: Arc<Vault>) -> Result<WorkerTick> {
+    // Independent global release metadata; no project scope or delivery transport.
+    // A corrupt/locked release record cannot stop project checks or enable sends.
+    let plugin_release =
+        crate::release_check::tick(store).unwrap_or_else(|_| Some("state_unavailable".into()));
     let scans = scheduler::tick(store)?;
     let mut deliveries = Vec::new();
     let mut delivery_errors = Vec::new();
@@ -202,6 +208,7 @@ pub fn worker_tick(store: &Store, vault: Arc<Vault>) -> Result<WorkerTick> {
         scans,
         deliveries,
         delivery_errors,
+        plugin_release,
     })
 }
 
@@ -276,6 +283,11 @@ mod tests {
             branches: vec!["main".into()],
             public_npm: false,
             allowed_scopes: vec![],
+            public_composer_packages: vec![],
+            public_yarn_packages: vec![],
+            public_bun_packages: vec![],
+            public_nuget_packages: vec![],
+            public_nested_npm: false,
             notifications: Some(ProjectNotifications {
                 source: "custom".into(),
                 settings,

@@ -153,7 +153,7 @@ fn automatic_fresh(store: &Store, event: &outbox::Event, at: u64) -> bool {
     else {
         return false;
     };
-    if latest.scan_id != event.source_id || latest.stale || !latest.complete {
+    if latest.scan_id != event.source_id || latest.stale || !latest.stored.report.root_complete() {
         return false;
     }
     let checked = latest.stored.created_at_ms;
@@ -293,6 +293,7 @@ fn test_email_attempt(
     generation: &str,
     transport: Arc<dyn Transport>,
 ) -> Result<TestReceipt> {
+    let _project = store.operation_lease("projects", &binding.id)?;
     let key = test_key(&binding.id, recipient, generation)?;
     let _lease = store.operation_lease("connection-tests", &key)?;
     if let Some((_, previous)) = store.named_get::<TestReceipt>("connection-tests", &key)? {
@@ -679,6 +680,11 @@ mod tests {
             branches: vec!["main".into()],
             public_npm: true,
             allowed_scopes: vec![],
+            public_composer_packages: vec![],
+            public_yarn_packages: vec![],
+            public_bun_packages: vec![],
+            public_nuget_packages: vec![],
+            public_nested_npm: false,
             notifications: Some(ProjectNotifications {
                 source: "custom".into(),
                 settings,
@@ -783,6 +789,11 @@ mod tests {
             branches: vec!["main".into()],
             public_npm: false,
             allowed_scopes: vec![],
+            public_composer_packages: vec![],
+            public_yarn_packages: vec![],
+            public_bun_packages: vec![],
+            public_nuget_packages: vec![],
+            public_nested_npm: false,
             notifications: Some(ProjectNotifications {
                 source: "custom".into(),
                 settings: Settings {

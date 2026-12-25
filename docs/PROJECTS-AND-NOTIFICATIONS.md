@@ -1,7 +1,5 @@
 # Multi-project setup and global notification settings
 
-> Historical development checkpoints; implementation details and test counts describe those stages. For current Alpha.4 end-user behavior and support, see [User guide](USER-GUIDE.md) and [Release verification](RELEASE-READINESS.md).
-
 ## Product flow (planned UI)
 
 1. **Define a project:** display name, local Git repository root, default branch, and other explicitly allowed branches. Choose public npm disclosure and allowed scopes separately for each project. Automatic Update Checking is an independent opt-in toggle: manual only, or every 1, 3, 6, 12, 24 (default), or 168 hours (weekly). No disclosure or automatic checks until explicitly authorized.

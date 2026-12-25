@@ -65,7 +65,7 @@ fn read(store: &Store, r: &Report) -> Result<Option<(String, IgnoreState)>> {
     Ok(value)
 }
 pub fn list_at(store: &Store, r: &Report, at: u64) -> Result<Vec<String>> {
-    if r.project.is_none() {
+    if r.project.is_none() || !r.root_node || !matches!(r.ecosystem.as_str(), "npm" | "pnpm") {
         return Ok(vec![]);
     }
     let Some((_, v)) = read(store, r)? else {
@@ -93,6 +93,11 @@ pub fn change_at(
 ) -> Result<Vec<String>> {
     let stored: StoredScan = store.get(SCANS, scan_id)?;
     let r = &stored.report;
+    if !r.root_node || !matches!(r.ecosystem.as_str(), "npm" | "pnpm") {
+        return Err(
+            "This dependency manager is report-only; ignore actions are unavailable".into(),
+        );
+    }
     if r.mode != "committed" || ![1, 7, 30].contains(&days) {
         return Err("Invalid ignore option".into());
     }

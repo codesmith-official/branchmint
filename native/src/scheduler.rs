@@ -218,7 +218,7 @@ fn run_at(
     {
         return defer("deferred", Some((&scan_id, &report)));
     }
-    if r.summary.unchecked != 0 {
+    if !r.root_complete() {
         return defer("incomplete", Some((&scan_id, &report)));
     }
     let queued = match crate::outbox::observe_scan(store, &scan_id) {
@@ -245,11 +245,19 @@ fn run_at(
         &state.branch,
         crate::history::Attempt {
             source,
-            status: "completed",
+            status: if r.complete() {
+                "completed"
+            } else {
+                "incomplete"
+            },
             started: at,
             finished,
             report: Some((&scan_id, &report)),
-            reason: None,
+            reason: if r.complete() {
+                None
+            } else {
+                Some("Root npm check completed; additional reports may require a manual check")
+            },
         },
     )?;
     Ok(result(
@@ -317,6 +325,11 @@ mod tests {
             branches: vec!["feature".into()],
             public_npm: true,
             allowed_scopes: vec![],
+            public_composer_packages: vec![],
+            public_yarn_packages: vec![],
+            public_bun_packages: vec![],
+            public_nuget_packages: vec![],
+            public_nested_npm: false,
             notifications: None,
         };
         project::save(&store, input.clone(), false, "REGISTER PROJECT sample").unwrap();

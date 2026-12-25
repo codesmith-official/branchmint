@@ -449,6 +449,12 @@ pub fn prepare(
     checks_confirmation: Option<&str>,
 ) -> Result<(String, PreparedRun)> {
     let plan = approval::verify(store, plan_id, receipt_id)?;
+    let _project = plan
+        .project
+        .as_ref()
+        .map(|p| store.operation_lease("projects", &p.id))
+        .transpose()?;
+    approval::verify(store, plan_id, receipt_id)?;
     if validate
         && checks_confirmation != Some(format!("RUN TRUSTED CHECKS {}", &plan_id[..12]).as_str())
     {

@@ -20,6 +20,33 @@ function realFile(file){
  if(!s.isFile()||s.isSymbolicLink()||s.size>100*1024*1024||s.size===0)throw Error('Invalid artifact '+path.basename(file));
  return fs.readFileSync(file);
 }
+// The public default catalog may pin a previous released distribution.
+// A native archive must always register the exact plugin contained in itself.
+const sourceJson=name=>JSON.parse(realFile(path.join(root,name)).toString('utf8'));
+const own=sourceJson('.claude-plugin/plugin.json');
+const validVersion=v=>typeof v==='string'&&/^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(v);
+if(own.name!=='branchmint'||!validVersion(own.version))throw Error('Invalid own Claude plugin manifest/version');
+// Directory listing icon metadata only; the Claude Code UI may choose not to render it.
+// Pin the reviewed existing PNG bytes so a missing, swapped or corrupted asset cannot ship.
+if(own.icon!=='./assets/branchmint-logo.png')throw Error('Invalid Claude plugin icon path');
+const icon=realFile(path.join(root,own.icon));
+if(icon.length<33||icon.length>2*1024*1024||digest(icon)!=='28ee81d9d710e6fb197780b05d35fb46eb73d6cd0574ef98bc6ba5f345fd86e2'
+ ||icon.subarray(0,8).toString('hex')!=='89504e470d0a1a0a'||icon.subarray(12,16).toString('ascii')!=='IHDR'
+ ||icon.readUInt32BE(16)!==512||icon.readUInt32BE(20)!==512)throw Error('Invalid reviewed Claude plugin icon PNG');
+for(const name of ['package.json','plugin.json','.codex-plugin/plugin.json','apps/portal/package.json']){
+ if(sourceJson(name).version!==own.version)throw Error('Version mismatch: '+name);
+}
+const sourceCatalog=sourceJson('.claude-plugin/marketplace.json');
+const entry=sourceCatalog.plugins?.[0];
+if(sourceCatalog.name!=='codesmith'||sourceCatalog.owner?.name!=='CodeSmith'||!Array.isArray(sourceCatalog.plugins)||sourceCatalog.plugins.length!==1||entry?.name!=='branchmint')throw Error('Invalid BranchMint source marketplace');
+if(entry.source==='./'){
+ if(entry.version!==own.version)throw Error('Local source marketplace version mismatch');
+}else{
+ const pinned=entry.source,ref=pinned?.ref,prefix='distribution/claude-v';
+ const pinnedVersion=typeof ref==='string'&&ref.startsWith(prefix)?ref.slice(prefix.length):'';
+ if(!pinned||typeof pinned!=='object'||Array.isArray(pinned)||Object.keys(pinned).sort().join(',')!=='path,ref,sha,source,url'||pinned.source!=='git-subdir'||pinned.url!=='https://github.com/codesmith-official/branchmint.git'||pinned.path!=='plugins/branchmint'||!validVersion(pinnedVersion)||!/^[0-9A-Za-z.-]{1,80}$/.test(pinnedVersion)||pinnedVersion.includes('..')||pinnedVersion.endsWith('.')||pinnedVersion.endsWith('.lock')||!/^[a-f0-9]{40}$/.test(pinned.sha)||entry.version!==undefined&&entry.version!==pinnedVersion)throw Error('Invalid pinned BranchMint distribution catalog');
+}
+const localCatalog={name:'codesmith',description:'CodeSmith developer tools',owner:{name:'CodeSmith'},plugins:[{name:'branchmint',source:'./',description:'Local-first branch-aware dependency maintenance',version:own.version}]};
 const audited=names.map(name=>{
  const bytes=realFile(path.join(input,name));
  const expected=realFile(path.join(input,name+'.sha256')).toString('utf8').trim();
@@ -30,7 +57,7 @@ const audited=names.map(name=>{
 if(!fs.existsSync(dist))fs.mkdirSync(dist);
 if(fs.realpathSync(dist)!==dist)throw Error('Unexpected dist path');
 fs.mkdirSync(out,{recursive:false});
-const files=['assets/branchmint-logo.svg','assets/branchmint-logo.png','plugin.json','.codex-plugin/plugin.json','.agents/plugins/marketplace.json','mcp.json','scripts/branchmint-launch.mjs','.claude-plugin/plugin.json','.claude-plugin/marketplace.json','.mcp.json','skills/branchmint/SKILL.md','skills/branchmint-help/SKILL.md','skills/branchmint-help/agents/openai.yaml','skills/branchmint-dashboard/SKILL.md','skills/branchmint-dashboard/agents/openai.yaml','skills/branchmint-setup/SKILL.md','skills/branchmint-setup/agents/openai.yaml','skills/branchmint-scan/SKILL.md','skills/branchmint-scan/agents/openai.yaml','skills/branchmint-report/SKILL.md','skills/branchmint-report/agents/openai.yaml','skills/branchmint-history/SKILL.md','skills/branchmint-history/agents/openai.yaml','skills/branchmint-plan/SKILL.md','skills/branchmint-plan/agents/openai.yaml','skills/branchmint-notifications/SKILL.md','skills/branchmint-notifications/agents/openai.yaml','scripts/branchmint-native.sh','scripts/launch-portal.sh','README.md','docs/USER-GUIDE.md','docs/SECURITY-RELEASE-DRAFT.md','docs/PROJECTS-AND-NOTIFICATIONS.md','docs/PHASE-02.md','docs/PHASE-03.md','docs/ARCHITECTURE.md','docs/CHAT-WORKFLOWS.md','docs/DISTRIBUTION.md','docs/PORTAL-RUST-REACT.md','docs/NOTIFICATION-ENGINE.md','docs/RUST-MIGRATION.md','docs/VERIFICATION.md','docs/SOURCE-ALPHA-GUIDE.md','docs/README-DESIGN-NOTES.md','docs/PILOT-INSTALL.md','docs/RELEASE-READINESS.md','docs/render-workflow.py','docs/render-showcase.py','docs/assets/showcase.png','docs/assets/banner.svg','docs/assets/dashboard-light.png','docs/assets/dashboard-dark.png','docs/assets/setup-repository.png','docs/assets/setup-preferences.png','docs/assets/setup-review.png','docs/assets/approval.png','docs/assets/prepare.png','docs/assets/validation.png','docs/assets/applied.png','docs/assets/check-history.png','docs/assets/historical-report.png','docs/assets/project-notifications.png','docs/assets/global-notifications.png','docs/assets/background-checker.png','docs/assets/workflow.gif'];
+const files=['assets/branchmint-logo.svg','assets/branchmint-logo.png','plugin.json','.codex-plugin/plugin.json','.agents/plugins/marketplace.json','mcp.json','scripts/branchmint-launch.mjs','.claude-plugin/plugin.json','.mcp.json','skills/branchmint/SKILL.md','skills/branchmint-help/SKILL.md','skills/branchmint-help/agents/openai.yaml','skills/branchmint-dashboard/SKILL.md','skills/branchmint-dashboard/agents/openai.yaml','skills/branchmint-setup/SKILL.md','skills/branchmint-setup/agents/openai.yaml','skills/branchmint-scan/SKILL.md','skills/branchmint-scan/agents/openai.yaml','skills/branchmint-report/SKILL.md','skills/branchmint-report/agents/openai.yaml','skills/branchmint-history/SKILL.md','skills/branchmint-history/agents/openai.yaml','skills/branchmint-plan/SKILL.md','skills/branchmint-plan/agents/openai.yaml','skills/branchmint-notifications/SKILL.md','skills/branchmint-notifications/agents/openai.yaml','scripts/branchmint-native.sh','scripts/launch-portal.sh','README.md','docs/ARCHITECTURE.md','docs/CHAT-WORKFLOWS.md','docs/DISTRIBUTION.md','docs/SIGNED-RELEASE-DESIGN.md','docs/PROVENANCE-DESIGN.md','docs/COMPOSER-REPORT-DESIGN.md','docs/YARN-BUN-REPORT-DESIGN.md','docs/NUGET-REPORTS.md','docs/USER-GUIDE.md','docs/ADDITIONAL-UPGRADE-GATES.md','docs/YARN-BERRY-UPGRADE-GATE.md','docs/NUGET-PROOF-DIAGNOSTIC.md','docs/UNIVERSAL-CLAUDE-MARKETPLACE.md','docs/PORTAL-RUST-REACT.md','docs/NOTIFICATION-ENGINE.md','docs/RUST-MIGRATION.md','docs/VERIFICATION.md','docs/SOURCE-ALPHA-GUIDE.md','docs/README-DESIGN-NOTES.md','docs/PILOT-INSTALL.md','docs/RELEASE-READINESS.md','docs/render-workflow.py','docs/render-showcase.py','docs/assets/showcase.png','docs/assets/banner.svg','docs/assets/dashboard-light.png','docs/assets/dashboard-dark.png','docs/assets/setup-repository.png','docs/assets/setup-preferences.png','docs/assets/setup-review.png','docs/assets/approval.png','docs/assets/prepare.png','docs/assets/validation.png','docs/assets/applied.png','docs/assets/check-history.png','docs/assets/historical-report.png','docs/assets/project-notifications.png','docs/assets/global-notifications.png','docs/assets/background-checker.png','docs/assets/workflow.gif'];
 for(const name of ['LICENSE','NOTICE','THIRD-PARTY-NOTICES.md','SECURITY.md'])if(fs.existsSync(path.join(root,name)))files.push(name);
 for(const name of files){
  const destination=path.join(out,name);fs.mkdirSync(path.dirname(destination),{recursive:true});
@@ -38,6 +65,7 @@ for(const name of files){
  fs.writeFileSync(destination,(name.endsWith('.sh')||name.startsWith('skills/'))?raw.toString('utf8').replace(/\r\n/g,'\n'):raw,{flag:'wx'});
  if(name.endsWith('.sh'))fs.chmodSync(destination,0o755);
 }
+fs.writeFileSync(path.join(out,'.claude-plugin','marketplace.json'),JSON.stringify(localCatalog,null,2)+'\n',{flag:'wx'});
 // A platform-specific Codex package directly launches its verified native binary.
 // The compatibility manifest points to mcp.json; Claude's legacy manifest retains its own launcher.
 if(platform){

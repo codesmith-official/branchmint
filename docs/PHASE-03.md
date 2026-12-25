@@ -1,7 +1,5 @@
 # Phase 03 - Controlled compatibility repair (alpha)
 
-> Historical development checkpoints; implementation details and test counts describe those stages. For current Alpha.4 end-user behavior and support, see [User guide](USER-GUIDE.md) and [Release verification](RELEASE-READINESS.md).
-
 ## What each approved version update does
 
 BranchMint scans committed source for occurrences of **every selected package** and records a bounded per-package path report (including no direct match/unknown). It resolves only approved exact direct versions, validates the original baseline and updated snapshot when authorized, and reports dependency conflicts. These checks do not use an LLM. The coding host reviews the version-specific official migration guidance and related usages; static string matching is not proof of API compatibility, and tests are only as strong as the project's coverage.

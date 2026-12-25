@@ -33,6 +33,12 @@ pub const RUNS: &str = "runs";
 pub const REPAIR_CANDIDATES: &str = "repair-candidates";
 pub const REPAIRS: &str = "repairs";
 pub const SETUP_DRAFTS: &str = "setup-drafts";
+pub(crate) const UPGRADE_REVIEWS: &str = "upgrade-reviews-v1";
+pub(crate) const UPGRADE_VALIDATIONS: &str = "upgrade-validations-v1";
+pub(crate) const UPGRADE_RECEIPTS: &str = "upgrade-receipts-v1";
+pub(crate) const UPGRADE_INTENTS: &str = "upgrade-intents-v1";
+pub(crate) const UPGRADE_PREPARE_RECEIPTS: &str = "upgrade-prepare-receipts-v1";
+pub(crate) const UPGRADE_PREPARED: &str = "upgrade-prepared-v1";
 const KINDS: &[&str] = &[
     SCANS,
     PLANS,
@@ -41,6 +47,12 @@ const KINDS: &[&str] = &[
     REPAIR_CANDIDATES,
     REPAIRS,
     SETUP_DRAFTS,
+    UPGRADE_REVIEWS,
+    UPGRADE_VALIDATIONS,
+    UPGRADE_RECEIPTS,
+    UPGRADE_INTENTS,
+    UPGRADE_PREPARE_RECEIPTS,
+    UPGRADE_PREPARED,
 ];
 
 fn valid_id(id: &str) -> bool {
@@ -220,6 +232,45 @@ impl Store {
         create_private(&p, &serde_json::to_vec_pretty(&envelope)?)?;
         Ok(id)
     }
+    pub(crate) fn artifact_ids(&self, kind: &str) -> Result<Vec<String>> {
+        if !KINDS.contains(&kind) {
+            return Err("Invalid artifact kind".into());
+        }
+        check_dir(&self.root)?;
+        let dir = self.root.join(kind);
+        check_dir(&dir)?;
+        let mut ids = Vec::new();
+        for entry in fs::read_dir(dir)? {
+            let name = entry?.file_name();
+            if let Some(id) = name.to_str().and_then(|n| n.strip_suffix(".json"))
+                && valid_id(id)
+            {
+                ids.push(id.to_owned());
+            }
+        }
+        Ok(ids)
+    }
+    pub(crate) fn journal_tokens(&self) -> Result<Vec<String>> {
+        check_dir(&self.root)?;
+        let base = self.root.join("run-data");
+        if !base.try_exists()? {
+            return Ok(Vec::new());
+        }
+        check_dir(&base)?;
+        let mut tokens = Vec::new();
+        for entry in fs::read_dir(&base)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if let Some(token) = name.to_str().filter(|n| valid_id(n)) {
+                check_dir(&entry.path())?;
+                if entry.path().join("apply-journal").try_exists()? {
+                    self.journal_dir(token, false)?;
+                    tokens.push(token.to_owned());
+                }
+            }
+        }
+        Ok(tokens)
+    }
     pub(crate) fn get<T: Serialize + DeserializeOwned>(&self, kind: &str, id: &str) -> Result<T> {
         let path = self.file(kind, id)?;
         let envelope: Envelope<T> = serde_json::from_slice(&read_regular(&path)?)?;
@@ -254,6 +305,34 @@ impl Store {
         }
         Ok(())
     }
+    pub(crate) fn consume_upgrade_receipt(&self, id: &str) -> Result<()> {
+        let file = self.file(UPGRADE_RECEIPTS, id)?;
+        read_regular(&file)?;
+        create_private(&file.with_extension("used"), b"consumed\n")
+            .map_err(|_| "Additional approval already used".into())
+    }
+    pub(crate) fn verify_upgrade_consumed(&self, id: &str) -> Result<()> {
+        let path = self.file(UPGRADE_RECEIPTS, id)?.with_extension("used");
+        if read_regular(&path)? != b"consumed\n" {
+            return Err("Additional approval consumption evidence invalid".into());
+        }
+        Ok(())
+    }
+    pub(crate) fn consume_upgrade_prepare(&self, id: &str) -> Result<()> {
+        let file = self.file(UPGRADE_PREPARE_RECEIPTS, id)?;
+        read_regular(&file)?;
+        create_private(&file.with_extension("used"), b"consumed\n")
+            .map_err(|_| "Resolver consent already used".into())
+    }
+    pub(crate) fn verify_upgrade_prepare_consumed(&self, id: &str) -> Result<()> {
+        let path = self
+            .file(UPGRADE_PREPARE_RECEIPTS, id)?
+            .with_extension("used");
+        if read_regular(&path)? != b"consumed\n" {
+            return Err("Resolver consent consumption evidence invalid".into());
+        }
+        Ok(())
+    }
     pub(crate) fn create_run_directory(&self) -> Result<(String, PathBuf)> {
         check_dir(&self.root)?;
         let base = self.root.join("run-data");
@@ -267,6 +346,33 @@ impl Store {
         }
         mkdir_private(&dir)?;
         Ok((id, dir))
+    }
+    fn upgrade_artifact_path(&self, token: &str, name: &str) -> Result<PathBuf> {
+        if !valid_id(token)
+            || !matches!(
+                name,
+                "upgrade-manifest.bin" | "upgrade-lock.bin" | "upgrade-proof.json"
+            )
+        {
+            return Err("Invalid additional candidate artifact identity".into());
+        }
+        check_dir(&self.root)?;
+        let base = self.root.join("run-data");
+        check_dir(&base)?;
+        let dir = base.join(token);
+        check_dir(&dir)?;
+        Ok(dir.join(name))
+    }
+    pub(crate) fn write_upgrade_artifact(
+        &self,
+        token: &str,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<()> {
+        create_private(&self.upgrade_artifact_path(token, name)?, bytes)
+    }
+    pub(crate) fn read_upgrade_artifact(&self, token: &str, name: &str) -> Result<Vec<u8>> {
+        read_regular(&self.upgrade_artifact_path(token, name)?)
     }
     pub(crate) fn write_run_artifact(&self, token: &str, name: &str, bytes: &[u8]) -> Result<()> {
         if !valid_id(token) || !matches!(name, "package.json" | "package-lock.json") {
@@ -421,6 +527,7 @@ impl Store {
                 | "reports"
                 | "history"
                 | "checkpoints"
+                | "upgrade-transactions"
         ) || name.is_empty()
             || name.len() > 64
             || !name

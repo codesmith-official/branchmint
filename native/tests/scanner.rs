@@ -405,6 +405,11 @@ fn chat_setup_validates_exact_branch_and_requires_fresh_local_confirmation() {
         automatic_check: true,
         interval_hours: 1,
         public_npm: true,
+        public_composer_packages: vec![],
+        public_nested_npm: false,
+        public_yarn_packages: vec![],
+        public_bun_packages: vec![],
+        public_nuget_packages: vec![],
         allowed_scopes: vec![],
         notifications: None,
         replace: false,
@@ -444,6 +449,10 @@ fn native_mcp_official_sdk_stdio_scope_and_chat_setup() {
     use branchmint_native::{project, state::Store};
     let d = setup();
     let repo = dunce::canonicalize(d.path()).unwrap();
+    git(&repo, &["switch", "feature"]);
+    add_mixed_fixture(&repo);
+    add_additional_ecosystems(&repo);
+    git(&repo, &["switch", "main"]);
     let state = tempfile::tempdir().unwrap();
     let state_dir = state.path().join("state");
     let store = Store::new(&state_dir).unwrap();
@@ -456,6 +465,11 @@ fn native_mcp_official_sdk_stdio_scope_and_chat_setup() {
             default_branch: "feature".into(),
             branches: vec!["feature".into()],
             public_npm: false,
+            public_composer_packages: vec![],
+            public_nested_npm: false,
+            public_yarn_packages: vec![],
+            public_bun_packages: vec![],
+            public_nuget_packages: vec![],
             allowed_scopes: vec![],
             notifications: None,
         },
@@ -497,6 +511,11 @@ fn native_cli_preserves_branch_and_refuses_pipe_approval() {
         default_branch: "feature".into(),
         branches: vec!["feature".into()],
         public_npm: false,
+        public_composer_packages: vec![],
+        public_nested_npm: false,
+        public_yarn_packages: vec![],
+        public_bun_packages: vec![],
+        public_nuget_packages: vec![],
         allowed_scopes: vec![],
         notifications: None,
     };
@@ -653,4 +672,455 @@ snapshots:
     assert_eq!(report.summary.unchecked, 1);
     assert_eq!(git(r, &["branch", "--show-current"]), "main");
     assert_eq!(git(r, &["status", "--porcelain"]), "");
+}
+
+fn mixed_composer_meta(version: &str, reference: &str) -> Value {
+    let normalized = format!("{}.0", version.trim_start_matches('v'));
+    json!({"name":"laravel/framework","version":version,"version_normalized":normalized,
+        "source":{"type":"git","url":"https://github.com/laravel/framework.git","reference":reference},
+        "dist":{"type":"zip","url":format!("https://api.github.com/repos/laravel/framework/zipball/{reference}"),"reference":reference}})
+}
+fn add_mixed_fixture(repo: &Path) {
+    let old = mixed_composer_meta("v11.1.0", &"a".repeat(40));
+    write(
+        repo,
+        "composer.json",
+        &json!({"require":{"laravel/framework":"^11.0"}}),
+    );
+    write(
+        repo,
+        "composer.lock",
+        &json!({"packages":[old],"packages-dev":[]}),
+    );
+    let front = repo.join("frontend");
+    fs::create_dir_all(&front).unwrap();
+    let m = manifest("6.0.0");
+    write(&front, "package.json", &m);
+    write(&front, "package-lock.json", &lock(&m, "6.0.0"));
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-m", "mixed fixture"]);
+}
+fn composer_fixture() -> branchmint_native::composer::FixtureCatalog {
+    let old = mixed_composer_meta("v11.1.0", &"a".repeat(40));
+    let next = mixed_composer_meta("v11.2.0", &"b".repeat(40));
+    let major = mixed_composer_meta("v12.0.0", &"c".repeat(40));
+    std::collections::BTreeMap::from([(
+        "laravel/framework".to_owned(),
+        json!({"package":{"name":"laravel/framework","versions":{"v11.1.0":old,"v11.2.0":next,"v12.0.0":major}}}),
+    )])
+}
+#[test]
+fn mixed_report_scope_and_separate_permissions() {
+    use branchmint_native::{approval, composer, state::Store};
+    let d = setup();
+    let r = d.path();
+    let node = catalog();
+    let php = composer_fixture();
+    // Legacy Node-only report does not gain serialized fields; signed state
+    // written in the previous version remains canonically identical.
+    let legacy = scan::scan(r, "feature", false, Lookup::Offline(&node)).unwrap();
+    let j = serde_json::to_value(&legacy).unwrap();
+    for key in [
+        "rootNode",
+        "composerReports",
+        "nugetReports",
+        "nestedNpmReports",
+        "coverageWarnings",
+    ] {
+        assert!(j.get(key).is_none(), "unexpected optional field {key}");
+    }
+    let round: scan::Report = serde_json::from_value(j).unwrap();
+    assert_eq!(round, legacy);
+    git(r, &["switch", "feature"]);
+    add_mixed_fixture(r);
+    git(r, &["switch", "main"]);
+    let before = git(r, &["status", "--porcelain"]);
+    let root_calls = RefCell::new(Vec::<String>::new());
+    let fetch_root = |name: &str| {
+        root_calls.borrow_mut().push(name.into());
+        Ok(node.get(name).unwrap().clone())
+    };
+    let old_profile = scan::scan(
+        r,
+        "feature",
+        false,
+        Lookup::Public {
+            allowed_scopes: &[],
+            fetch: &fetch_root,
+        },
+    )
+    .unwrap();
+    assert_eq!(root_calls.borrow().len(), 2); // No implicit nested lookup.
+    assert!(old_profile.root_complete() && !old_profile.complete());
+    assert!(
+        old_profile.composer_reports[0]
+            .rows
+            .iter()
+            .all(|r| r.latest.is_none())
+    );
+    assert!(
+        old_profile.nested_npm_reports[0]
+            .rows
+            .iter()
+            .all(|r| r.latest.is_none())
+    );
+    let mixed = scan::scan_mixed(
+        r,
+        "feature",
+        false,
+        Lookup::Offline(&node),
+        composer::Lookup::Fixture(&php),
+        Lookup::Offline(&node),
+    )
+    .unwrap();
+    assert!(mixed.root_node && mixed.root_complete() && mixed.complete());
+    assert_eq!(mixed.rows[0].locked.as_deref(), Some("5.0.0"));
+    let front = &mixed.nested_npm_reports[0];
+    assert_eq!(front.root, "frontend");
+    assert!(front.complete);
+    assert_eq!(front.rows[0].locked.as_deref(), Some("6.0.0"));
+    assert_eq!(front.rows[0].latest.as_deref(), Some("7.0.0"));
+    assert!(
+        front
+            .rows
+            .iter()
+            .all(|r| !r.actionable && r.id.starts_with("nested-node:frontend:"))
+    );
+    let php = &mixed.composer_reports[0];
+    assert_eq!(php.framework, "Laravel");
+    assert_eq!(php.rows[0].locked.as_deref(), Some("v11.1.0"));
+    assert_eq!(php.rows[0].wanted.as_deref(), Some("v11.2.0"));
+    assert_eq!(php.rows[0].latest.as_deref(), Some("v12.0.0"));
+    assert_eq!(mixed.aggregate_counts().total, 5);
+    assert_eq!(mixed.aggregate_counts().updates, 3);
+    assert_eq!(
+        mixed.aggregate_counts().actionable,
+        mixed.summary.actionable
+    );
+    let store_dir = tempfile::tempdir().unwrap();
+    let store = Store::new(store_dir.path()).unwrap();
+    let (id, stored) =
+        approval::scan_and_store(&store, r, "feature", false, Lookup::Offline(&node)).unwrap();
+    for group_id in [
+        &stored.report.composer_reports[0].rows[0].id,
+        &stored.report.nested_npm_reports[0].rows[0].id,
+    ] {
+        assert!(
+            approval::create_plan(
+                &store,
+                &id,
+                &[approval::Selection {
+                    id: group_id.clone(),
+                    target: None
+                }]
+            )
+            .is_err()
+        );
+    }
+    assert_eq!(git(r, &["branch", "--show-current"]), "main");
+    assert_eq!(git(r, &["status", "--porcelain"]), before);
+}
+#[test]
+fn nested_only_and_custom_ancestor_guard() {
+    use branchmint_native::composer;
+    let d = setup();
+    let r = d.path();
+    let node = catalog();
+    let php = composer_fixture();
+    git(r, &["switch", "feature"]);
+    add_mixed_fixture(r);
+    // Only a synthetic temporary repository: remove root Node manifests so
+    // a pure Composer + frontend child project must not require package.json.
+    git(r, &["rm", "package.json", "package-lock.json"]);
+    git(r, &["commit", "-m", "nested-only fixture"]);
+    let no_root = scan::scan_mixed(
+        r,
+        "feature",
+        false,
+        Lookup::None,
+        composer::Lookup::Fixture(&php),
+        Lookup::Offline(&node),
+    )
+    .unwrap();
+    assert!(!no_root.root_node && !no_root.root_complete());
+    assert!(no_root.complete());
+    assert!(no_root.rows.is_empty());
+    assert_eq!(no_root.summary.total, 0);
+    assert_eq!(no_root.aggregate_counts().updates, 2);
+    let manifest = fs::read(r.join("composer.json")).unwrap();
+    assert_eq!(no_root.source_digests.manifest, scan::hash(&manifest));
+    assert_eq!(serde_json::to_value(&no_root).unwrap()["rootNode"], false);
+    // An ancestor registry file blocks child disclosure, even if nested
+    // permission was explicitly selected. No network function may be called.
+    fs::write(r.join(".npmrc"), "registry=https://example.invalid/\n").unwrap();
+    git(r, &["add", ".npmrc"]);
+    git(r, &["commit", "-m", "custom ancestor fixture"]);
+    let guarded = scan::scan_mixed(
+        r,
+        "feature",
+        false,
+        Lookup::None,
+        composer::Lookup::None,
+        Lookup::Public {
+            allowed_scopes: &[],
+            fetch: &|_| panic!("ancestor .npmrc must block nested lookup"),
+        },
+    )
+    .unwrap();
+    assert!(!guarded.complete());
+    assert!(
+        guarded.nested_npm_reports[0]
+            .rows
+            .iter()
+            .all(|r| r.reason_code.as_deref() == Some("registry_provenance"))
+    );
+    assert!(guarded.composer_reports[0].rows[0].latest.is_none());
+}
+
+fn add_additional_ecosystems(repo: &Path) {
+    let integrity = format!("sha512-{}", STANDARD.encode([0u8; 64]));
+    for manager in ["yarn", "bun", "pnpm"] {
+        let dir = repo.join(manager);
+        fs::create_dir_all(&dir).unwrap();
+        write(
+            &dir,
+            "package.json",
+            &json!({"dependencies":{"is-number":"^6.0.0"},"packageManager":format!("{manager}@1.0.0")}),
+        );
+        match manager {
+            "yarn" => fs::write(dir.join("yarn.lock"),format!("# yarn lockfile v1\n\nis-number@^6.0.0:\n  version \"6.0.0\"\n  resolved \"https://registry.yarnpkg.com/is-number/-/is-number-6.0.0.tgz#{}\"\n  integrity {integrity}\n","a".repeat(40))).unwrap(),
+            "bun" => write(&dir,"bun.lock",&json!({"lockfileVersion":1,"workspaces":{"":{"dependencies":{"is-number":"^6.0.0"}}},"packages":{"is-number":["is-number@6.0.0","",{},integrity]}})),
+            _ => fs::write(dir.join("pnpm-lock.yaml"),format!("lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      is-number:\n        specifier: ^6.0.0\n        version: 6.0.0\npackages:\n  is-number@6.0.0:\n    resolution: {{integrity: {integrity}}}\nsnapshots:\n  is-number@6.0.0: {{}}\n")).unwrap(),
+        }
+    }
+    let dir = repo.join("dotnet");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("App.csproj"), "<Project />").unwrap();
+    write(
+        &dir,
+        "packages.lock.json",
+        &json!({"version":1,"dependencies":{"net8.0":{"Fixture.Package":{"type":"Direct","requested":"[1.0.0, )","resolved":"1.0.0","contentHash":STANDARD.encode([0u8;64])}}}}),
+    );
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-m", "additional ecosystem fixtures"]);
+}
+
+#[test]
+fn six_ecosystems_exact_consent_and_dotnet_only_fallback() {
+    use branchmint_native::{composer, nuget, scan::ScanLookups};
+    let d = setup();
+    let r = d.path();
+    git(r, &["switch", "feature"]);
+    add_mixed_fixture(r);
+    add_additional_ecosystems(r);
+    git(r, &["switch", "main"]);
+    let node = catalog();
+    let php = composer_fixture();
+    let names = vec!["is-number".into()];
+    let dotnet_names = vec!["fixture.package".into()];
+    let yarn_calls = std::cell::Cell::new(0);
+    let bun_calls = std::cell::Cell::new(0);
+    let dotnet_calls = std::cell::Cell::new(0);
+    let yarn_fetch = |n: &str| {
+        assert_eq!(n, "is-number");
+        yarn_calls.set(yarn_calls.get() + 1);
+        Ok(node[n].clone())
+    };
+    let bun_fetch = |n: &str| {
+        assert_eq!(n, "is-number");
+        bun_calls.set(bun_calls.get() + 1);
+        Ok(node[n].clone())
+    };
+    let dotnet_fetch = |n: &str| {
+        assert_eq!(n, "fixture.package");
+        dotnet_calls.set(dotnet_calls.get() + 1);
+        Ok(
+            json!({"versions":[{"id":n,"version":"1.0.0","listed":true},{"id":n,"version":"1.1.0","listed":true},{"id":n,"version":"2.0.0","listed":false}]}),
+        )
+    };
+    let mixed = scan::scan_with_lookups(
+        r,
+        "feature",
+        false,
+        ScanLookups {
+            root: Lookup::Offline(&node),
+            composer: composer::Lookup::Fixture(&php),
+            nested: Lookup::Offline(&node),
+            yarn: Lookup::Public {
+                allowed_scopes: &names,
+                fetch: &yarn_fetch,
+            },
+            bun: Lookup::None,
+            nuget: nuget::Lookup::Authorized {
+                allowed_packages: &dotnet_names,
+                fetch: &dotnet_fetch,
+            },
+        },
+    )
+    .unwrap();
+    assert_eq!(mixed.aggregate_counts().total, 9);
+    assert_eq!(mixed.nested_npm_reports.len(), 4);
+    assert_eq!(mixed.nuget_reports.len(), 1);
+    assert_eq!(yarn_calls.get(), 1);
+    assert_eq!(bun_calls.get(), 0);
+    assert_eq!(dotnet_calls.get(), 1);
+    let group = |name: &str| {
+        mixed
+            .nested_npm_reports
+            .iter()
+            .find(|g| g.ecosystem == name)
+            .unwrap()
+    };
+    assert_eq!(group("yarn").rows[0].latest.as_deref(), Some("7.0.0"));
+    assert!(group("bun").rows[0].latest.is_none());
+    assert_eq!(group("pnpm").rows[0].locked.as_deref(), Some("6.0.0"));
+    assert!(
+        mixed
+            .nested_npm_reports
+            .iter()
+            .flat_map(|g| &g.rows)
+            .all(|row| !row.actionable && row.allowed_targets.is_none())
+    );
+    assert_eq!(
+        mixed.nuget_reports[0].rows[0].latest.as_deref(),
+        Some("1.1.0")
+    );
+    assert!(mixed.nuget_reports[0].rows[0].recommended.is_none());
+    assert!(!mixed.nuget_reports[0].rows[0].actionable);
+    let b = scan::scan_with_lookups(
+        r,
+        "feature",
+        false,
+        ScanLookups {
+            root: Lookup::None,
+            composer: composer::Lookup::None,
+            nested: Lookup::None,
+            yarn: Lookup::None,
+            bun: Lookup::Public {
+                allowed_scopes: &names,
+                fetch: &bun_fetch,
+            },
+            nuget: nuget::Lookup::None,
+        },
+    )
+    .unwrap();
+    assert_eq!(bun_calls.get(), 1);
+    assert_eq!(yarn_calls.get(), 1);
+    assert_eq!(dotnet_calls.get(), 1);
+    assert!(
+        b.nested_npm_reports
+            .iter()
+            .find(|g| g.ecosystem == "yarn")
+            .unwrap()
+            .rows[0]
+            .latest
+            .is_none()
+    );
+    assert_eq!(
+        b.nested_npm_reports
+            .iter()
+            .find(|g| g.ecosystem == "bun")
+            .unwrap()
+            .rows[0]
+            .latest
+            .as_deref(),
+        Some("7.0.0")
+    );
+    assert!(
+        scan::scan(r, "main", false, Lookup::None)
+            .unwrap()
+            .nuget_reports
+            .is_empty()
+    );
+    // A clean .NET-only repository gets its actual project/lock digests, not a synthetic npm manifest.
+    git(r, &["switch", "feature"]);
+    git(
+        r,
+        &[
+            "rm",
+            "-r",
+            "package.json",
+            "package-lock.json",
+            "composer.json",
+            "composer.lock",
+            "frontend",
+            "yarn",
+            "bun",
+            "pnpm",
+        ],
+    );
+    git(r, &["commit", "-m", "dotnet only fixture"]);
+    let dot = scan::scan(r, "feature", false, Lookup::None).unwrap();
+    assert!(!dot.root_node);
+    assert_eq!(dot.ecosystem, "nuget");
+    assert_eq!(dot.aggregate_counts().total, 1);
+    assert_eq!(
+        dot.source_digests,
+        dot.nuget_reports[0].source_digests.clone().unwrap()
+    );
+}
+
+#[test]
+fn malformed_root_yarn_rows_are_bounded_and_cannot_be_ignored() {
+    use branchmint_native::{approval, state::Store};
+    let d = setup();
+    let repo = d.path();
+    git(repo, &["rm", "package-lock.json"]);
+    let invalid = format!("https://fixture.invalid/{}", "x".repeat(5000));
+    fs::write(repo.join("package.json"),serde_json::to_vec(&serde_json::json!({"dependencies":{(invalid.clone()):"https://fixture.invalid/not-a-registry", "is-number":"^6.0.0"}})).unwrap()).unwrap();
+    fs::write(
+        repo.join("yarn.lock"),
+        format!(
+            r##"# yarn lockfile v1
+
+"is-number@^6.0.0":
+  version "6.0.0"
+  resolved "https://registry.yarnpkg.com/is-number/-/is-number-6.0.0.tgz#{}"
+  integrity sha512-{}
+"##,
+            "a".repeat(40),
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, [0u8; 64])
+        ),
+    )
+    .unwrap();
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-m", "unsafe key fixture"]);
+    let report = scan::scan(repo, "main", false, Lookup::None).unwrap();
+    assert_eq!(report.ecosystem, "yarn");
+    assert!(report.rows.iter().all(|r| !r.actionable));
+    let bad = report.rows.iter().find(|r| r.name.is_none()).unwrap();
+    assert!(bad.id.len() < 120);
+    assert!(bad.declared.is_null());
+    assert!(
+        !serde_json::to_string(bad)
+            .unwrap()
+            .contains("fixture.invalid")
+    );
+    let state = tempfile::tempdir().unwrap();
+    let store = Store::new(state.path()).unwrap();
+    let (id, _) = approval::scan_and_store(&store, repo, "main", false, Lookup::None).unwrap();
+    let error =
+        branchmint_native::ignore::change_at(&store, &id, &bad.id, 7, false, 1).unwrap_err();
+    assert!(error.to_string().contains("report-only"));
+}
+
+#[test]
+fn empty_unsupported_bun_binary_lock_is_not_complete() {
+    let d = setup();
+    let repo = d.path();
+    git(repo, &["rm", "package-lock.json"]);
+    fs::write(repo.join("package.json"), r#"{"dependencies":{}}"#).unwrap();
+    fs::write(
+        repo.join("bun.lockb"),
+        b"synthetic unsupported binary fixture",
+    )
+    .unwrap();
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-m", "unsupported Bun lock fixture"]);
+    let report = scan::scan(repo, "main", false, Lookup::None).unwrap();
+    assert_eq!(report.ecosystem, "bun");
+    assert_eq!(report.summary.total, 0);
+    assert!(report.root_coverage_incomplete);
+    assert!(!report.root_complete());
+    assert!(!report.complete());
 }

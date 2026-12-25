@@ -1,0 +1,53 @@
+{
+  "artifactStatus": "Exact fixture byte reconstruction from recorded tool output; all 4 files verified against original observed SHA256. Original cloud scratch was reset; raw logs, archives, config and SDK are not included.",
+  "sdk": {
+    "version": "10.0.405",
+    "runtime": "10.0.16",
+    "os": "Linux x86_64",
+    "releaseChannel": "10.0 active LTS",
+    "archiveURL": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-x64.tar.gz",
+    "officialArchiveSHA512": "04194d97c08e371b9a91fa0617ad23dc6b228d3f7c776201c01af1433d569f95f3f30c88c6617c3bbc70f54eb8b4c4333a8b02bdb3ec80fb684dce54e2a37da5"
+  },
+  "recordedFixtureEvidence": {
+    "baseline": {
+      "version": "13.0.3",
+      "projectSha256": "7500dece6a233abbecce95044dd6cc95acc7f92680268eaa9dcd85739641a3e4",
+      "lockSha256": "35852851d28fa3589ca1f53e168635ed89612d23915ed099a72ff2021d5288d7",
+      "contentHash": "HrC5BXdl00IP9zeV+0Z848QWPAoCr9P3bDEZguI+gkLcBKAOxix/tLEAAHC+UvDNPv4a2d18lOReHMOagPa+zQ==",
+      "archiveSha512": "99b252bc77d1c5f5f7b51fd4ea7d5653e9961d7b3061cf9207f8643a9c7cc9965eebc84d6467f2989bb4723b1a244915cc232a78f894e8b748ca882a7c89fb92",
+      "repositorySignerFingerprintSha256": "5A2901D6ADA3D18260B9C6DFE2133C95D74B9EEF6AE0E5DC334C8454D1477DF4"
+    },
+    "candidate": {
+      "version": "13.0.4",
+      "projectSha256": "a39d3e1a9963a7743c0081684522a9af0c4f800496b952035f5a04a4f1afca70",
+      "lockSha256": "1208c0a0f6b4261e9301a500094df989420a7a0149a0be890854517b925f9a0b",
+      "contentHash": "pdgNNMai3zv51W5aq268sujXUyx7SNdE2bj1wZcWjAQrKMFZV260lbqYop1d2GM67JI1huLRwxo9ZqnfF/lC6A==",
+      "archiveSha512": "6d1faff84ff227a83b195dae5f0d8ead44a36187e32e438b0bc243e24092db79ac2daa672ad7493c1240ef97f01c7fbe12b21f7de22acd82132f102eaf82805c",
+      "repositorySignerFingerprintSha256": "1F4B311D9ACC115C8DC8018B5A49E00FCE6DA8E2855F9F014CA6F34570BC482D"
+    }
+  },
+  "observedResults": {
+    "publicListedStable": true,
+    "officialOnlineRestore": true,
+    "onlineRestoreRouting": "credential-free cloud platform HTTP(S) proxy and TLS CA only; direct no-proxy attempt failed NU1301",
+    "offlineLocalExactArchiveRestore": true,
+    "onlineAndOfflineExactLockBytesEqual": true,
+    "lockedModeExactBytesUnchanged": true,
+    "candidateBuildNoRestore": "PASS, 0 warnings/errors",
+    "cachedArchiveBytesEqualIndependentOfficialDownload": true,
+    "nugetVerifyAllExitZeroForBoth": true,
+    "independentOfficialNuGetContentHashMatchesLock": true,
+    "repositorySignerMatchesOfficialCertificateList": true,
+    "certificateRevocationStatus": "NOT verified: NU3018/NU3028 warnings, revocation server not reached. Later separate proxy-assisted signature re-verification was cancelled before network approval decision; no retry.",
+    "productionUpgradeEnabled": false
+  },
+  "registrationIndexIdentityHeaderObservation": {
+    "url": "https://api.nuget.org/v3/registration5-gz-semver2/newtonsoft.json/index.json",
+    "requestHeader": "Accept-Encoding: identity",
+    "status": 200,
+    "contentType": "application/json",
+    "contentLength": 10328,
+    "contentEncoding": "gzip"
+  },
+  "limitations": "Synthetic single root project only, one direct dependency and no transitive graph. No proof of production sandbox, direct no-proxy network, general project compatibility or complete certificate revocation. No user project/package names, credentials, or live apply were used."
+}
