@@ -20,10 +20,15 @@ on:
         description: "Opt-in public main only: GitHub build provenance for exact staged files, not OS signing"
         type: boolean
         default: false
+      native_qualification_no_upload:
+        description: "Public staging only: run four native package qualification jobs, no artifact upload, assembly, or attestation"
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   unit:
+    if: github.event_name != 'workflow_dispatch' || !inputs.native_qualification_no_upload || (github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha6-candidate' && !inputs.live_fixture && !inputs.pilot_package && !inputs.universal_package && !inputs.attest_public_universal)
     strategy:
       fail-fast: false
       matrix:
@@ -51,6 +56,9 @@ jobs:
           EXPECTED_ARCH: ${{ matrix.arch }}
           ACTUAL_ARCH: ${{ runner.arch }}
         run: python -c "import os,subprocess; assert os.environ['ACTUAL_ARCH']==os.environ['EXPECTED_ARCH']; assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA']"
+      - name: Verify no-upload public staging SHA-1 identity
+        if: (github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha6-candidate') || (github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload)
+        run: python -c "import os,re,subprocess; assert os.environ['GITHUB_REPOSITORY_ID']=='1509762258'; assert os.environ['GITHUB_REF']=='refs/heads/release/alpha6-candidate'; assert subprocess.check_output(['git','rev-parse','--show-object-format'],text=True).strip()=='sha1'; assert re.fullmatch(r'[a-f0-9]{40}',os.environ['GITHUB_SHA']); assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA']"
       - name: Reject unsupported attestation dispatch
         if: github.event_name == 'workflow_dispatch' && inputs.attest_public_universal
         env:
@@ -68,18 +76,21 @@ jobs:
         run: python -B -m unittest discover -s test -p "test_*claude_universal.py" -v
       - name: Universal artifact pipeline structural tests
         run: python -B -m unittest discover -s test -p "test_ci_universal.py" -v
-      # Main pushes or explicit private candidate dispatch build platform pilots.
+      # Main pushes and explicit pilot dispatch build artifacts; canonical public staging qualifies only in-run.
       - name: Build native pilot
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.pilot_package || inputs.universal_package))
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.pilot_package || inputs.universal_package)) || (github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha6-candidate') || (github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload)
         run: node native/check.mjs --release
       - name: Package and test extracted native pilot
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.pilot_package || inputs.universal_package))
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.pilot_package || inputs.universal_package)) || (github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha6-candidate') || (github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload)
         run: python scripts/build-pilot.py
       - name: Record exact build source and artifact inventory for universal assembly
-        if: github.event_name == 'workflow_dispatch' && inputs.universal_package
+        if: github.event_name == 'workflow_dispatch' && !inputs.native_qualification_no_upload && inputs.universal_package
         run: python scripts/ci-universal.py receipt --directory dist/ci-pilot --platform ${{ matrix.platform }} --commit ${{ github.sha }} --run-id ${{ github.run_id }} --attempt ${{ github.run_attempt }} --repository-id ${{ github.repository_id }}
+      - name: Record no-upload qualification package digests
+        if: (github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha6-candidate') || (github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload)
+        run: python -c "from pathlib import Path; import hashlib; p=Path('dist/ci-pilot'); files=sorted(p.iterdir()); assert len(files)==4; assert all(f.is_file() for f in files); print('Native package qualification passed (no persisted artifact)'); [print(f.name, f.stat().st_size, hashlib.sha256(f.read_bytes()).hexdigest()) for f in files]"
       - name: Store verified native pilot
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.pilot_package || inputs.universal_package))
+        if: (!inputs.native_qualification_no_upload) && !(github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha6-candidate') && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.pilot_package || inputs.universal_package)))
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: branchmint-pilot-${{ runner.os }}-${{ runner.arch }}-${{ github.run_attempt }}
@@ -88,7 +99,7 @@ jobs:
           retention-days: 7
 
   universal:
-    if: github.event_name == 'workflow_dispatch' && inputs.universal_package
+    if: github.event_name == 'workflow_dispatch' && !inputs.native_qualification_no_upload && inputs.universal_package
     needs: unit
     # Standard Apple Silicon hosted runner already used by the unit matrix.
     # Apple's own lipo combines the reviewed Intel + ARM64 thin binaries.
@@ -126,7 +137,7 @@ jobs:
           retention-days: 7
 
   attest-public-universal:
-    if: github.event_name == 'workflow_dispatch' && inputs.universal_package && inputs.attest_public_universal && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && !inputs.native_qualification_no_upload && inputs.universal_package && inputs.attest_public_universal && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/main'
     needs: universal
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -168,7 +179,7 @@ jobs:
           create-storage-record: false
 
   integration:
-    if: github.event_name == 'workflow_dispatch' && inputs.live_fixture
+    if: github.event_name == 'workflow_dispatch' && !inputs.native_qualification_no_upload && inputs.live_fixture
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
