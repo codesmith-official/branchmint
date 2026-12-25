@@ -1095,6 +1095,10 @@ mod tests {
         );
         f.assert_pair(&f.after_m, &f.before_l);
         assert!(crate::transaction::ensure_worktree_clear(&f.store, &f.repo).is_err());
+        let alias = f.repo.join("..").join(f.repo.file_name().unwrap());
+        assert_ne!(alias, f.review.scope.repo);
+        assert_eq!(dunce::canonicalize(&alias).unwrap(), f.review.scope.repo);
+        assert!(crate::transaction::ensure_worktree_clear(&f.store, &alias).is_err());
         let receipt: Receipt = f.store.get(UPGRADE_RECEIPTS, &r).unwrap();
         let backup = f
             .store
@@ -1116,6 +1120,7 @@ mod tests {
         f.recover(&r, &q).unwrap();
         f.assert_pair(&f.before_m, &f.before_l);
         assert!(crate::transaction::ensure_worktree_clear(&f.store, &f.repo).is_ok());
+        assert!(crate::transaction::ensure_worktree_clear(&f.store, &alias).is_ok());
         assert!(!repository::scope(&f.repo, "main").unwrap().dirty);
         assert!(f.apply(&r, &q).is_err());
         assert!(f.recover(&r, &q).is_err());

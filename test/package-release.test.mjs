@@ -10,6 +10,20 @@ const root=fileURLToPath(new URL('..',import.meta.url));
 const script=path.join(root,'scripts','package-release.mjs');
 const names=['branchmint-windows-x64.exe','branchmint-windows-arm64.exe','branchmint-macos-x64','branchmint-macos-arm64','branchmint-linux-x64','branchmint-linux-arm64'];
 const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
+// The catalog generator requires its existing output parent to match Python's
+// own canonical path. Resolve only this test-owned directory with that same
+// implementation instead of assuming Node and Python spell Windows temp
+// aliases identically. The generator's non-reparse/exclusive-write guard stays intact.
+function pythonCanonicalDirectory(directory){
+ const result=spawnSync('python',['-c','import json,sys; from pathlib import Path; print(json.dumps(str(Path(sys.argv[1]).resolve(strict=True))))',directory],{encoding:'utf8',windowsHide:true,env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
+ assert.equal(result.status,0,result.stderr||result.error?.message);
+ const real=JSON.parse(result.stdout);
+ assert(path.isAbsolute(real));
+ const original=fs.statSync(directory,{bigint:true}),resolved=fs.statSync(real,{bigint:true});
+ assert(original.isDirectory()&&resolved.isDirectory());
+ assert.equal(resolved.dev,original.dev);assert.equal(resolved.ino,original.ino);
+ return real;
+}
 test('package builder rejects checksum mismatch and emits only allowlisted assets',()=>{
  const tmp=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'branchmint-pack-fixture-'));
  const dist=path.join(root,'dist'),out=path.join(dist,'package-fixture-'+crypto.randomUUID()),partial=path.join(dist,'package-fixture-'+crypto.randomUUID());
@@ -62,7 +76,7 @@ test('package builder rejects checksum mismatch and emits only allowlisted asset
 });
 
 test('a previously pinned public remote catalog builds a self-contained exact-version platform archive',()=>{
- const temp=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'branchmint-pack-catalog-fixture-'));
+ const tempRoot=pythonCanonicalDirectory(os.tmpdir()),temp=fs.mkdtempSync(path.join(tempRoot,'branchmint-pack-catalog-fixture-'));
  const fixture=path.join(temp,'source'),input=path.join(temp,'trusted'),generated=path.join(temp,'generated');
  fs.mkdirSync(fixture);fs.mkdirSync(input);fs.mkdirSync(generated);
  try{
@@ -78,7 +92,7 @@ test('a previously pinned public remote catalog builds a self-contained exact-ve
   const fixtureCatalog=path.join(fixture,'.claude-plugin','marketplace.json');
   const actualCatalog=path.join(root,'.claude-plugin','marketplace.json');
   const original=fs.readFileSync(actualCatalog);
-  const built=spawnSync('python',[path.join(fixture,'scripts','package-claude-universal.py'),'catalog','--distribution-ref','distribution/claude-v0.1.0-alpha.3','--distribution-commit','b'.repeat(40),'--output',path.join(generated,'marketplace.json')],{cwd:fixture,encoding:'utf8',windowsHide:true,env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
+  const built=spawnSync('python',[path.join(fixture,'scripts','package-claude-universal.py'),'catalog','--distribution-ref','distribution/claude-v0.1.0-alpha.3','--distribution-commit','b'.repeat(40),'--output',path.join(pythonCanonicalDirectory(generated),'marketplace.json')],{cwd:fixture,encoding:'utf8',windowsHide:true,env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
   assert.equal(built.status,0,built.stderr||built.error?.message);
   const pinned=JSON.parse(fs.readFileSync(path.join(generated,'marketplace.json'),'utf8'));
   assert.equal(pinned.plugins[0].source.source,'git-subdir');
@@ -124,8 +138,29 @@ test('a previously pinned public remote catalog builds a self-contained exact-ve
   const corrupt=Buffer.from(savedPng);corrupt[100]^=1;fs.writeFileSync(png,corrupt);badIcon('corrupt-icon-png');
   fs.writeFileSync(png,savedPng);assert.equal(invoke('reviewed-icon-png',pinned).status,0);
  }finally{
-  const real=fs.realpathSync(temp),base=fs.realpathSync(os.tmpdir());
-  assert.equal(path.dirname(real),base);assert(path.basename(real).startsWith('branchmint-pack-catalog-fixture-'));
+  const real=pythonCanonicalDirectory(temp);
+  assert.equal(path.relative(tempRoot,path.dirname(real)),'');assert(path.basename(real).startsWith('branchmint-pack-catalog-fixture-'));
   fs.rmSync(real,{recursive:true,force:false});
+ }
+});
+
+test('pinned catalog caller canonicalizes directory aliases but generator still rejects aliases and overwrite',()=>{
+ const tempRoot=pythonCanonicalDirectory(os.tmpdir()),temp=fs.mkdtempSync(path.join(tempRoot,'branchmint-catalog-path-fixture-'));
+ const real=path.join(temp,'real'),alias=path.join(temp,'alias');
+ try{
+  fs.mkdirSync(real);fs.symlinkSync(real,alias,process.platform==='win32'?'junction':'dir');
+  const run=directory=>spawnSync('python',[path.join(root,'scripts','package-claude-universal.py'),'catalog','--distribution-ref','distribution/claude-v0.0.1','--distribution-commit','b'.repeat(40),'--output',path.join(directory,'marketplace.json')],{cwd:temp,encoding:'utf8',windowsHide:true,env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
+  const denied=run(alias);assert.notEqual(denied.status,0);assert.match(denied.stderr,/Output must be new marketplace\.json/);
+  assert(!fs.existsSync(path.join(real,'marketplace.json')));
+  const canonical=pythonCanonicalDirectory(alias);
+  assert.equal(path.relative(pythonCanonicalDirectory(real),canonical),'');
+  const okay=run(canonical);assert.equal(okay.status,0,okay.stderr||okay.error?.message);
+  const output=path.join(real,'marketplace.json'),saved=fs.readFileSync(output);
+  assert.equal(JSON.parse(saved).plugins[0].version,'0.0.1');
+  assert.notEqual(run(canonical).status,0);assert.deepEqual(fs.readFileSync(output),saved);
+ }finally{
+  const resolved=pythonCanonicalDirectory(temp);
+  assert.equal(path.relative(tempRoot,path.dirname(resolved)),'');assert(path.basename(resolved).startsWith('branchmint-catalog-path-fixture-'));
+  fs.rmSync(resolved,{recursive:true,force:false});
  }
 });

@@ -198,6 +198,10 @@ pub(crate) fn lock_worktree(store: &Store, worktree: &Path) -> Result<FileLease>
 }
 /// Check signed journals for the exact target independent of project registration.
 pub(crate) fn ensure_worktree_clear(store: &Store, worktree: &Path) -> Result<()> {
+    // Signed journal targets and the shared write lease use canonical identity.
+    // A caller's equivalent alias (for example macOS /var vs /private/var)
+    // must not make an unfinished recovery invisible to either journal reader.
+    let worktree = dunce::canonicalize(worktree)?;
     let pending = "Pending or unreadable recovery journal. Recover before another apply.";
     let mut tokens: BTreeSet<String> = store.journal_tokens()?.into_iter().collect();
     if tokens.is_empty() {
@@ -220,7 +224,7 @@ pub(crate) fn ensure_worktree_clear(store: &Store, worktree: &Path) -> Result<()
             return Err(pending.into());
         }
     }
-    crate::upgrade::transaction::ensure_worktree_clear(store, worktree, &mut tokens)?;
+    crate::upgrade::transaction::ensure_worktree_clear(store, &worktree, &mut tokens)?;
     if !tokens.is_empty() {
         return Err(pending.into());
     }
@@ -1057,6 +1061,10 @@ mod tests {
         assert!(ensure_removable(&f.store, "sample").is_ok());
         let journal = interrupted(&f);
         assert!(ensure_worktree_clear(&f.store, &journal.target.repo).is_err());
+        let alias = f.repo.join("..").join(f.repo.file_name().unwrap());
+        assert_ne!(alias, journal.target.repo);
+        assert_eq!(dunce::canonicalize(&alias).unwrap(), journal.target.repo);
+        assert!(ensure_worktree_clear(&f.store, &alias).is_err());
         let worktree_lease = lock_worktree(&f.store, &journal.target.repo).unwrap();
         assert!(lock_worktree(&f.store, &journal.target.repo).is_err());
         drop(worktree_lease);
@@ -1078,6 +1086,7 @@ mod tests {
         .unwrap();
         assert!(ensure_removable(&f.store, "sample").is_ok());
         assert!(ensure_worktree_clear(&f.store, &journal.target.repo).is_ok());
+        assert!(ensure_worktree_clear(&f.store, &alias).is_ok());
         let (orphan, _) = f.store.create_run_directory().unwrap();
         f.store.journal_dir(&orphan, true).unwrap();
         assert!(ensure_removable(&f.store, "sample").is_err());

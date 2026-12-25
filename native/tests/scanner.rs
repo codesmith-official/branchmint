@@ -798,7 +798,7 @@ fn mixed_report_scope_and_separate_permissions() {
         mixed.summary.actionable
     );
     let store_dir = tempfile::tempdir().unwrap();
-    let store = Store::new(store_dir.path()).unwrap();
+    let store = Store::new(&store_dir.path().join("state")).unwrap();
     let (id, stored) =
         approval::scan_and_store(&store, r, "feature", false, Lookup::Offline(&node)).unwrap();
     for group_id in [
@@ -1097,7 +1097,7 @@ fn malformed_root_yarn_rows_are_bounded_and_cannot_be_ignored() {
             .contains("fixture.invalid")
     );
     let state = tempfile::tempdir().unwrap();
-    let store = Store::new(state.path()).unwrap();
+    let store = Store::new(&state.path().join("state")).unwrap();
     let (id, _) = approval::scan_and_store(&store, repo, "main", false, Lookup::None).unwrap();
     let error =
         branchmint_native::ignore::change_at(&store, &id, &bad.id, 7, false, 1).unwrap_err();
