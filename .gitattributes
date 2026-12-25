@@ -14,3 +14,8 @@
 *.svg text eol=lf
 LICENSE text eol=lf
 NOTICE text eol=lf
+# Reproducible portal assets across CRLF and LF checkouts.
+*.html text eol=lf
+*.css text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf

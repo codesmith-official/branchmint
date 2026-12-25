@@ -127,6 +127,15 @@ class Packaging(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"duplicate"):self.build()
         self.assertFalse(self.out.exists())
 
+    def test_portal_index_crlf_mismatch_stays_fail_closed(self):
+        name = "apps/portal/dist/index.html"
+        for stage in self.stages.values():
+            write(stage, name, b"<!doctype html>\n<html>\n")
+        write(self.stages["windows-x64"], name, b"<!doctype html>\r\n<html>\r\n")
+        with self.assertRaisesRegex(ValueError, r"windows-x64 vs linux-x64: apps/portal/dist/index\.html"):
+            self.build()
+        self.assertFalse(self.out.exists())
+
     def test_common_portal_must_match(self):
         write(self.stages["macos-arm64"],U.PORTAL+"/index-a1.js",b"different portal")
         with self.assertRaisesRegex(ValueError,"content differ"):self.build()

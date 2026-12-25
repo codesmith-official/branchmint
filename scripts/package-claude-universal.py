@@ -172,12 +172,17 @@ def assemble(stages, universal_file, output, source_commit):
     stages = {k: root_dir(v) for k, v in stages.items()}
     require(len(set(stages.values())) == 4, "Four distinct input stages required")
     require(not any(output.is_relative_to(stage_root) for stage_root in stages.values()), "Do not write into an input stage")
-    all_bytes = {}; common = None; version = None
+    all_bytes = {}; common = None; version = None; common_platform = None
     for platform, root in stages.items():
         v, binary, files = stage(root, platform)
         require(version is None or v == version, "Package versions differ")
-        require(common is None or files == common, "Portal, skills or legal content differ between stages")
-        common = files; version = v; all_bytes[platform] = binary
+        if common is not None and files != common:
+            differing = sorted(name for name in files.keys() | common.keys()
+                               if files.get(name) != common.get(name))
+            raise ValueError("Portal, skills or legal content differ between stages: "
+                             + common_platform + " vs " + platform + ": "
+                             + ", ".join(differing))
+        common = files; common_platform = platform; version = v; all_bytes[platform] = binary
     universal_file = Path(universal_file).absolute()
     require(universal_file.name == "branchmint-macos-universal2", "Unexpected universal2 input filename")
     universal = checksum(root_dir(universal_file.parent), universal_file.name)
