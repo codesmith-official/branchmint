@@ -101,9 +101,9 @@ jobs:
   universal:
     if: github.event_name == 'workflow_dispatch' && !inputs.native_qualification_no_upload && inputs.universal_package
     needs: unit
-    # Standard Apple Silicon hosted runner already used by the unit matrix.
-    # Apple's own lipo combines the reviewed Intel + ARM64 thin binaries.
-    runs-on: macos-latest
+    # Standard Intel macOS hosted runner avoids the constrained ARM64 assembly queue.
+    # Apple's own lipo combines and verifies the exact Intel + ARM64 thin binaries.
+    runs-on: macos-15-intel
     timeout-minutes: 15
     permissions:
       contents: read
