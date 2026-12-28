@@ -50,18 +50,12 @@ impl PublicRegistry {
                 .agent
                 .get(url.as_str())
                 .header("accept", "application/vnd.npm.install-v1+json")
+                .header("accept-encoding", "gzip, identity")
                 .call()
             {
                 let status = response.status().as_u16();
                 if status == 200 {
-                    let mut bytes = Vec::new();
-                    response
-                        .body_mut()
-                        .as_reader()
-                        .take((LIMIT + 1) as u64)
-                        .read_to_end(&mut bytes)
-                        .map_err(|_| failure())?;
-                    return parse_metadata(&bytes, name).ok_or_else(failure);
+                    return parse_metadata_reader(response.body_mut().as_reader(), name);
                 }
                 if status != 429 && status < 500 {
                     return Err(failure());
@@ -346,30 +340,117 @@ fn parse_exact_release(bytes: &[u8], name: &str, version: &str) -> Option<Value>
     Some(Value::Object(out))
 }
 
-fn parse_metadata(bytes: &[u8], name: &str) -> Option<Metadata> {
-    if bytes.len() > LIMIT {
-        return None;
+// Registry packuments are not repository files. The abbreviated public npm
+// response for popular packages can exceed 8 MiB (Next.js is ~26 MiB).
+// Stream only the fields used by a scan, never retain whole version records.
+// The bound applies to reader bytes AFTER transparent gzip decoding.
+const NPM_PACKUMENT_LIMIT: u64 = 48 * 1024 * 1024;
+const NPM_MAX_VERSION_KEYS: usize = 20_000;
+const NPM_MAX_VERSION_KEY_BYTES: usize = 100;
+
+// Derived struct deserializers can accept positional arrays; this wire
+// format requires JSON objects for the packument and dist-tags.
+struct ObjectOnly<T>(T);
+impl<'de, T: serde::Deserialize<'de>> serde::Deserialize<'de> for ObjectOnly<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        struct ObjectVisitor<T>(std::marker::PhantomData<T>);
+        impl<'de, T: serde::Deserialize<'de>> serde::de::Visitor<'de> for ObjectVisitor<T> {
+            type Value = ObjectOnly<T>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("JSON object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                map: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                T::deserialize(serde::de::value::MapAccessDeserializer::new(map)).map(ObjectOnly)
+            }
+        }
+        deserializer.deserialize_map(ObjectVisitor(std::marker::PhantomData))
     }
-    let value: Value = serde_json::from_slice(bytes).ok()?;
-    if value.get("name")?.as_str() != Some(name) {
-        return None;
+}
+
+#[derive(serde::Deserialize)]
+struct IgnoredVersionRecord {}
+#[derive(serde::Deserialize)]
+struct ScanPackument {
+    name: String,
+    #[serde(deserialize_with = "scan_version_keys")]
+    versions: Vec<String>,
+    #[serde(rename = "dist-tags", default)]
+    tags: Option<ObjectOnly<ScanDistTags>>,
+}
+
+#[derive(serde::Deserialize)]
+struct ScanDistTags {
+    latest: Option<String>,
+}
+
+fn scan_version_keys<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Vec<String>, D::Error> {
+    struct Keys;
+    impl<'de> serde::de::Visitor<'de> for Keys {
+        type Value = Vec<String>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("bounded object of npm version records")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> std::result::Result<Self::Value, A::Error> {
+            use serde::de::Error;
+            let mut keys = std::collections::BTreeSet::new();
+            while let Some(key) = map.next_key::<String>()? {
+                if keys.len() >= NPM_MAX_VERSION_KEYS
+                    || key.is_empty()
+                    || key.len() > NPM_MAX_VERSION_KEY_BYTES
+                    || key.chars().any(char::is_control)
+                    || !keys.insert(key)
+                {
+                    return Err(A::Error::custom("invalid or duplicate npm version key"));
+                }
+                // Registry version records are intentionally not retained or
+                // interpreted here. Exact release proof uses its separate client.
+                map.next_value::<ObjectOnly<IgnoredVersionRecord>>()?;
+            }
+            Ok(keys.into_iter().collect())
+        }
     }
-    let versions = value
-        .get("versions")?
-        .as_object()?
-        .keys()
-        .cloned()
-        .collect();
-    let latest = value
-        .get("dist-tags")
-        .and_then(|v| v.get("latest"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    Some(Metadata {
-        versions,
+    deserializer.deserialize_map(Keys)
+}
+
+fn parse_metadata_reader(input: impl Read, name: &str) -> LookupResult {
+    let mut reader = std::io::BufReader::new(input.take(NPM_PACKUMENT_LIMIT + 1));
+    let parsed = serde_json::from_reader::<_, ObjectOnly<ScanPackument>>(&mut reader);
+    if reader.into_inner().limit() == 0 {
+        return Err(LookupFailure {
+            code: "metadata_too_large",
+            reason: "Public npm metadata exceeds the bounded scan limit; no version inferred.",
+        });
+    }
+    let value = parsed.map_err(|_| failure())?.0;
+    if value.name != name {
+        return Err(failure());
+    }
+    let latest = value.tags.and_then(|v| v.0.latest);
+    if latest.as_ref().is_some_and(|v| {
+        v.is_empty() || v.len() > NPM_MAX_VERSION_KEY_BYTES || v.chars().any(char::is_control)
+    }) {
+        return Err(failure());
+    }
+    Ok(Metadata {
+        versions: value.versions,
         latest,
         source: Some("npm public registry".into()),
     })
+}
+
+#[cfg(test)]
+fn parse_metadata(bytes: &[u8], name: &str) -> Option<Metadata> {
+    parse_metadata_reader(bytes, name).ok()
 }
 
 /// Fixed HTTPS public Packagist metadata. Caller must separately authorize each
@@ -881,11 +962,60 @@ mod tests {
         assert_eq!(m.latest.as_deref(), Some("2.0.0"));
     }
     #[test]
+    fn npm_large_packument_streams_version_keys_and_fails_closed() {
+        use std::io::Write;
+        let mut body = br#"{"name":"test","versions":{"1.0.0":{"unused":""#.to_vec();
+        body.extend(std::iter::repeat_n(b'x', LIMIT + 1));
+        body.extend_from_slice(br#""},"2.0.0":{}},"dist-tags":{"latest":"2.0.0"}}"#);
+        assert!(body.len() > LIMIT);
+        let metadata = parse_metadata(&body, "test").unwrap();
+        assert_eq!(metadata.versions, ["1.0.0", "2.0.0"]);
+        assert_eq!(metadata.latest.as_deref(), Some("2.0.0"));
+        assert!(parse_metadata(&body[..body.len() - 1], "test").is_none());
+        for malformed in [
+            br#"{"name":"test","name":"test","versions":{}}"#.as_slice(),
+            br#"{"name":"test","versions":{"1.0.0":{},"1.0.0":{}}}"#.as_slice(),
+            br#"{"name":"test","versions":{},"versions":{}}"#.as_slice(),
+            br#"{"name":"test","versions":{},"dist-tags":{"latest":"1.0.0","latest":"2.0.0"}}"#
+                .as_slice(),
+            br#"{"name":"test","versions":{}} garbage"#.as_slice(),
+            br#"["test",{},null]"#.as_slice(),
+            br#"{"name":"test","versions":{"1.0.0":false}}"#.as_slice(),
+            br#"{"name":"test","versions":{},"dist-tags":["1.0.0"]}"#.as_slice(),
+        ] {
+            assert!(parse_metadata(malformed, "test").is_none());
+        }
+        let prefix = br#"{"name":"test","versions":{}}"#;
+        let oversized = (&prefix[..]).chain(std::io::repeat(b' ').take(NPM_PACKUMENT_LIMIT));
+        assert_eq!(
+            parse_metadata_reader(oversized, "test").unwrap_err().code,
+            "metadata_too_large"
+        );
+        let mut many = br#"{"name":"test","versions":{"#.to_vec();
+        for i in 0..=NPM_MAX_VERSION_KEYS {
+            if i > 0 {
+                many.push(b',');
+            }
+            write!(&mut many, r#""1.0.{i}":{{}}"#).unwrap();
+        }
+        many.extend_from_slice(b"}}");
+        assert!(parse_metadata(&many, "test").is_none());
+    }
+    #[test]
     #[ignore = "live public npm lookup; explicitly opt in"]
     fn live_public_package() {
         let m = PublicRegistry::default().fetch("is-number").unwrap();
         assert!(m.versions.iter().any(|v| v == "7.0.0"));
         assert!(m.latest.is_some());
+    }
+    #[test]
+    #[ignore = "live public popular npm package lookup; explicitly opt in"]
+    fn live_large_public_package() {
+        let m = PublicRegistry::default().fetch("next").unwrap();
+        assert!(m.versions.iter().any(|v| v == "16.5.2"));
+        let latest = m.latest.as_ref().expect("Next latest tag");
+        assert!(npm::stable(latest).is_some());
+        assert!(m.versions.contains(latest));
     }
     #[test]
     #[ignore = "explicit public synthetic exact registry client, no proxy override"]
