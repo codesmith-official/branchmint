@@ -5,6 +5,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {publicLiveCommands,publicNugetLiveCommand} from './live-test-plan.mjs';
 const root=fileURLToPath(new URL('.',import.meta.url));
 const env={...process.env};
 for(const k of Object.keys(env))if(/^GIT_/i.test(k)||k==='NODE_OPTIONS')delete env[k];
@@ -36,6 +37,12 @@ else {
   run(['test','--locked','-j','2','--lib','portal::tests']);
   run(['test','--locked','-j','2','--test','scanner','native_mcp_official_sdk_stdio_scope_and_chat_setup']);
  } else run(['test','--locked','-j','2']);
- if(process.argv.includes('--live'))run(['test','--locked','-j','2','--','--ignored','--test-threads=1']);
+ if(process.argv.includes('--live')){
+  for(const args of publicLiveCommands(process.platform))run(args);
+  console.log('[Native] Separate cloud-runtime qualification and exact-client consent fixtures were not selected; use their explicitly approved runtime setup.');
+  if(process.platform!=='linux')console.log('[Native] Framework matrix requires GitHub-hosted Linux; not selected on this host.');
+  if(!process.argv.includes('--live-nuget'))console.log('[Native] Separate public NuGet live probe not selected (--live-nuget).');
+ }
+ if(process.argv.includes('--live-nuget'))run(publicNugetLiveCommand());
 }
 console.log('Native checks PASS');
