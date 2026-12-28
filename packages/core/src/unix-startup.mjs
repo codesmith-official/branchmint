@@ -10,6 +10,8 @@ import {assertRealDirectory,readSmall,idFor} from './artifact-store.mjs';
 function xml(v){if(/[\x00-\x1f]/.test(v))throw new Error('Invalid startup path.');return v.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;')}
 /** @param {string} v */
 function unitQuote(v){if(/[\x00-\x1f]/.test(v))throw new Error('Invalid startup path.');return '"'+v.replace(/\\/g,'\\\\').replace(/"/g,'\\"').replace(/%/g,'%%').replace(/\$/g,'$$$$')+'"'}
+/** WorkingDirectory is a literal path, never an ExecStart token. @param {string} v */
+function unitDirectory(v){if(/[\x00-\x1f]/.test(v)||/\s$/.test(v)||v.endsWith('\\'))throw new Error('Ambiguous systemd working directory.');return v.replace(/%/g,'%%')}
 /** @param {string} file */
 function regular(file){const f=fs.realpathSync.native(file);if(!fs.statSync(f).isFile())throw new Error('Invalid worker executable or entrypoint.');return f}
 /** @param {string} stateDir @param {{platform?:'linux'|'darwin',home?:string,uid?:number,node?:string,entry?:string}} [options] */
@@ -25,7 +27,7 @@ export function unixStartupPlan(stateDir,options={}){
   return {platform,name:label,home,uid,dir,file,content,node,entry,stateDir:state};
  }
  const name='branchmint-'+suffix+'.service',dir=path.join(home,'.config','systemd','user'),file=path.join(dir,name);
- const content='[Unit]\nDescription=BranchMint local worker\n\n[Service]\nType=simple\nExecStart='+args.map(unitQuote).join(' ')+'\nWorkingDirectory='+unitQuote(workingDir)+'\nRestart=on-failure\nRestartSec=30\nNoNewPrivileges=true\n\n[Install]\nWantedBy=default.target\n';
+ const content='[Unit]\nDescription=BranchMint local worker\n\n[Service]\nType=simple\nExecStart='+args.map(unitQuote).join(' ')+'\nWorkingDirectory='+unitDirectory(workingDir)+'\nRestart=on-failure\nRestartSec=30\nNoNewPrivileges=true\n\n[Install]\nWantedBy=default.target\n';
  return {platform,name,home,uid,dir,file,content,node,entry,stateDir:state};
 }
 /** @typedef {ReturnType<typeof unixStartupPlan>} Plan */

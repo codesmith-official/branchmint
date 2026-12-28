@@ -59,6 +59,14 @@ fn unit(v: &str) -> String {
             .replace('$', "$$")
     )
 }
+// WorkingDirectory is parsed as one literal path, not an ExecStart argument.
+// systemd expands percent specifiers but not shell variables here.
+fn unit_directory(v: &str) -> Result<String> {
+    if v.ends_with(char::is_whitespace) || v.ends_with('\\') {
+        return Err("Ambiguous systemd working directory".into());
+    }
+    Ok(v.replace('%', "%%"))
+}
 fn win(v: &str) -> Result<String> {
     if v.contains('"') {
         return Err("Invalid Windows startup path".into());
@@ -162,7 +170,7 @@ fn build(
                 p.content = Some(format!(
                     "[Unit]\nDescription=BranchMint local worker\n\n[Service]\nType=simple\nExecStart={}\nWorkingDirectory={}\nRestart=on-failure\nRestartSec=30\nNoNewPrivileges=true\n\n[Install]\nWantedBy=default.target\n",
                     args.iter().map(|v| unit(v)).collect::<Vec<_>>().join(" "),
-                    unit(working)
+                    unit_directory(working)?
                 ));
             }
         }
@@ -314,6 +322,19 @@ fn matches(p: &Plan) -> Result<Option<bool>> {
                 .as_bytes(),
     ))
 }
+fn legacy_matches(p: &Plan) -> Result<bool> {
+    if p.platform != "linux" || matches(p)? != Some(false) {
+        return Ok(false);
+    }
+    let working = text(&p.working_dir)?;
+    let current = p.content.as_deref().ok_or("Startup content required")?;
+    let old = current.replacen(
+        &format!("WorkingDirectory={}\n", unit_directory(working)?),
+        &format!("WorkingDirectory={}\n", unit(working)),
+        1,
+    );
+    Ok(old != current && fs::read(p.file.as_ref().ok_or("File required")?)? == old.as_bytes())
+}
 fn require(o: Output) -> Result<()> {
     if o.success {
         Ok(())
@@ -416,10 +437,13 @@ fn linux_inspect(p: &Plan, execute: &Executor<'_>) -> Result<LinuxService> {
         return Err("Service reload status unavailable".into());
     }
     let loaded = load == "loaded";
-    if (!result.success && load != "not-found") || !matches!(load, "loaded" | "not-found") {
+    let bad_setting = load == "bad-setting";
+    if (!result.success && !matches!(load, "not-found" | "bad-setting"))
+        || !matches!(load, "loaded" | "not-found" | "bad-setting")
+    {
         return Err("systemd user service status unavailable".into());
     }
-    let matches = if loaded {
+    let matches = if loaded || bad_setting {
         p.file.as_ref().is_some_and(|f| Path::new(fragment) == f) && drop_ins.is_empty()
     } else {
         fragment.is_empty() && drop_ins.is_empty() && matches!(active, "inactive" | "failed")
@@ -439,6 +463,8 @@ fn linux_inspect(p: &Plan, execute: &Executor<'_>) -> Result<LinuxService> {
     };
     let diagnostic = if !matches {
         Some("service_definition_conflict")
+    } else if bad_setting {
+        Some("service_bad_setting")
     } else if !loaded {
         Some("not_loaded")
     } else if reload == "yes" {
@@ -471,7 +497,9 @@ fn linux_inspect(p: &Plan, execute: &Executor<'_>) -> Result<LinuxService> {
     })
 }
 fn linux_manage(p: &Plan, action: &str, execute: &Executor<'_>) -> Result<Status> {
+    let legacy = legacy_matches(p)?;
     let registered = match matches(p)? {
+        Some(false) if legacy => true,
         Some(false) => {
             if action == "status" {
                 return Ok(unavailable(true, false, "service_definition_conflict"));
@@ -499,6 +527,35 @@ fn linux_manage(p: &Plan, action: &str, execute: &Executor<'_>) -> Result<Status
             ));
         }
         return Err("Existing startup service conflicts; no change".into());
+    }
+    if legacy {
+        // Exact historical bytes plus exact loaded unit identity and no overrides
+        // are required. Only explicit Enable/Start can repair the stopped unit.
+        if !service.stopped() || service.diagnostic.as_deref() != Some("service_bad_setting") {
+            return Err("Legacy unit status does not permit safe repair; no change".into());
+        }
+        if action == "status" {
+            return Ok(service.status(true, Some("startup_repair_required")));
+        }
+        if !matches!(action, "enable" | "start") || !legacy_matches(p)? {
+            return Err(
+                "Repair the exact BranchMint unit with Start or Enable first; no change".into(),
+            );
+        }
+        let file = p.file.as_ref().ok_or("File required")?;
+        let mut replacement =
+            tempfile::NamedTempFile::new_in(file.parent().ok_or("Startup directory required")?)?;
+        replacement.write_all(p.content.as_deref().ok_or("Content required")?.as_bytes())?;
+        replacement.as_file().sync_all()?;
+        if !legacy_matches(p)? {
+            return Err("Startup file changed; no repair".into());
+        }
+        replacement.persist(file)?;
+        require(linux_command(execute, &["--user", "daemon-reload"])?)?;
+        service = linux_inspect(p, execute)?;
+        if !service.loaded || !service.matches || service.needs_reload {
+            return Err("Repaired service could not be verified; no start".into());
+        }
     }
     if action == "status" {
         return Ok(service.status(registered, None));
@@ -970,5 +1027,93 @@ mod tests {
                 .unwrap()
                 .contains("Private bus failure")
         );
+    }
+
+    #[test]
+    fn linux_legacy_bad_setting_repairs_only_exact_unit_after_consent() {
+        use std::cell::Cell;
+        assert_eq!(
+            unit_directory("/home/example/space % dollar$").unwrap(),
+            "/home/example/space %% dollar$"
+        );
+        assert!(unit_directory("/home/example/trailing ").is_err());
+        let temp = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(temp.path()).unwrap();
+        let exe = root.join("branchmint-native");
+        fs::write(&exe, b"fixture").unwrap();
+        let p = build("linux", exe, root.clone(), Some(root), Some(1001), None).unwrap();
+        ensure_dir(&p, true).unwrap();
+        let file = p.file.as_ref().unwrap();
+        let content = p.content.as_ref().unwrap();
+        let working = text(&p.working_dir).unwrap();
+        let legacy = content.replacen(
+            format!("WorkingDirectory={}\n", unit_directory(working).unwrap()).as_str(),
+            &format!("WorkingDirectory={}\n", unit(working)),
+            1,
+        );
+        assert_ne!(&legacy, content);
+        fs::write(file, &legacy).unwrap();
+        let reload = Cell::new(false);
+        let active = Cell::new(false);
+        let override_present = Cell::new(false);
+        let mock = |_: &Path, args: &[&str], _: Option<&str>| {
+            let mut out = Output {
+                success: true,
+                stdout: String::new(),
+                stderr: String::new(),
+            };
+            match args[1] {
+                "show" => {
+                    out.stdout = format!(
+                        "LoadState={}\nActiveState={}\nSubState={}\nUnitFileState=enabled\nResult=success\nExecMainStatus=0\nFragmentPath={}\nDropInPaths={}\nNeedDaemonReload=no\n",
+                        if reload.get() {
+                            "loaded"
+                        } else {
+                            "bad-setting"
+                        },
+                        if active.get() { "active" } else { "inactive" },
+                        if active.get() { "running" } else { "dead" },
+                        file.display(),
+                        if override_present.get() {
+                            "/foreign/override.conf"
+                        } else {
+                            ""
+                        }
+                    )
+                }
+                "daemon-reload" => {
+                    assert_eq!(fs::read_to_string(file).unwrap(), *content);
+                    reload.set(true);
+                }
+                "start" => {
+                    assert!(reload.get());
+                    active.set(true);
+                }
+                _ => panic!("Unexpected mutation"),
+            }
+            Ok(out)
+        };
+        let status = manage_with(&p, "status", "", &mock).unwrap();
+        assert_eq!(
+            status.diagnostic.as_deref(),
+            Some("startup_repair_required")
+        );
+        assert_eq!(fs::read_to_string(file).unwrap(), legacy);
+        assert!(manage_with(&p, "start", "wrong", &mock).is_err());
+        override_present.set(true);
+        assert!(manage_with(&p, "start", "START BRANCHMINT STARTUP", &mock).is_err());
+        assert_eq!(fs::read_to_string(file).unwrap(), legacy);
+        override_present.set(false);
+        fs::write(file, legacy.clone() + "# foreign edit\n").unwrap();
+        assert!(manage_with(&p, "start", "START BRANCHMINT STARTUP", &mock).is_err());
+        assert!(!reload.get());
+        fs::write(file, &legacy).unwrap();
+        assert_eq!(
+            manage_with(&p, "start", "START BRANCHMINT STARTUP", &mock)
+                .unwrap()
+                .state,
+            "running"
+        );
+        assert_eq!(fs::read_to_string(file).unwrap(), *content);
     }
 }

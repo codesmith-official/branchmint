@@ -15,6 +15,7 @@ pub mod history;
 pub mod ignore;
 pub mod impact;
 pub mod mcp;
+pub mod mixed_npm;
 pub mod notification_settings;
 pub mod npm;
 pub mod nuget;

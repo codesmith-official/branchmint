@@ -32,6 +32,22 @@ try {
  assert.equal((await req({action:'projects'},false)).status,403);
  assert.equal((await req({action:'projects'},true,'http://evil.invalid')).status,403);
  assert.deepEqual(await call({action:'projects'}),[]);
+ const mixedId='f'.repeat(64);
+ const mixedScope={project_id:'missing',branch:'main'};
+ const mixedDenied=[
+  {action:'mixed_npm_rows',...mixedScope,scan_id:mixedId},
+  {action:'mixed_npm_review',...mixedScope,scan_id:mixedId,selections:[]},
+  {action:'mixed_npm_preview',...mixedScope,intent_id:mixedId,confirmation:'DRAFT MIXED ffffffffffff'},
+  {action:'mixed_npm_export',...mixedScope,draft_id:mixedId,confirmation:'EXPORT MIXED DRAFT ffffffffffff'}
+ ];
+ for(const body of mixedDenied){
+  assert.equal((await req(body,false)).status,403);
+  assert.equal((await req(body,true,'http://evil.invalid')).status,403);
+  assert.equal((await req(body)).status,400);
+  assert.equal((await req({...body,apply:true})).status,422);
+ }
+ console.log('Mixed draft HTTP authorization: unsigned, cross-origin, malformed and apply fields refused');
+
  const readiness=await call({action:'upgrade_readiness'});
  assert.equal(readiness.npm.state,'approval_available');
  for(const name of ['pnpm','yarn','bun','composer','nuget'])assert.notEqual(readiness[name].state,'approval_available');

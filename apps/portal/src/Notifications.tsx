@@ -29,6 +29,8 @@ const startupActions:Record<StartupAction,{label:string;detail:string}>={
  restart:{label:'Restart worker',detail:'Restart only the matching BranchMint service. This may interrupt active checks or notifications; continue only when you are ready.'},
 };
 const startupDiagnostics:Record<string,string>={
+ startup_repair_required:'This is the exact old BranchMint service. Confirm Start or Enable to repair its invalid working directory first.',
+ service_bad_setting:'The service definition has an invalid setting. Do not start an unverified or conflicting definition.',
  service_definition_conflict:'The saved registration or loaded service does not match BranchMint. No service changes are available.',
  service_status_unavailable:'The user service manager could not report a trustworthy status. Check that you are signed in to a normal Linux desktop session, then check status again.',
  enabled_not_running:'Startup is enabled, but the worker is not running. Start the existing worker now; this does not change startup settings.',

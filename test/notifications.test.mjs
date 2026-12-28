@@ -474,7 +474,7 @@ test('Linux systemd user and macOS LaunchAgent plans are opt-in and leave unrela
   assert.equal(manageUnixStartup(p,'status','',run).configured,false);assert(!fs.existsSync(p.file));
   assert.equal(manageUnixStartup(p,'enable','ENABLE BRANCHMINT STARTUP',run).configured,true);assert.equal(fs.readFileSync(p.file,'utf8'),p.content);
   assert.equal(manageUnixStartup(p,'status','',run).enabled,true);assert(p.content.includes('worker-watch'));
-  if(platform==='linux')assert(p.content.includes('WantedBy=default.target'));else assert(p.content.includes('ProgramArguments'));
+  if(platform==='linux'){assert(p.content.includes('WantedBy=default.target'));assert(p.content.includes('WorkingDirectory='+path.dirname(p.entry).replace(/%/g,'%%')+'\n'));assert(!p.content.includes('WorkingDirectory="'));}else assert(p.content.includes('ProgramArguments'));
   fs.writeFileSync(p.file,'unrelated content');assert.throws(()=>manageUnixStartup(p,'disable','DISABLE BRANCHMINT STARTUP',run),/conflicts/);assert.equal(fs.readFileSync(p.file,'utf8'),'unrelated content');
   fs.writeFileSync(p.file,p.content);assert.equal(manageUnixStartup(p,'disable','DISABLE BRANCHMINT STARTUP',run).configured,false);assert(!fs.existsSync(p.file));
  }

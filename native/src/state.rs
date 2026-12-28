@@ -33,6 +33,8 @@ pub const RUNS: &str = "runs";
 pub const REPAIR_CANDIDATES: &str = "repair-candidates";
 pub const REPAIRS: &str = "repairs";
 pub const SETUP_DRAFTS: &str = "setup-drafts";
+pub(crate) const MIXED_NPM_INTENTS: &str = "mixed-npm-intents-v1";
+pub(crate) const MIXED_NPM_DRAFTS: &str = "mixed-npm-drafts-v1";
 pub(crate) const UPGRADE_REVIEWS: &str = "upgrade-reviews-v1";
 pub(crate) const UPGRADE_VALIDATIONS: &str = "upgrade-validations-v1";
 pub(crate) const UPGRADE_RECEIPTS: &str = "upgrade-receipts-v1";
@@ -47,6 +49,8 @@ const KINDS: &[&str] = &[
     REPAIR_CANDIDATES,
     REPAIRS,
     SETUP_DRAFTS,
+    MIXED_NPM_INTENTS,
+    MIXED_NPM_DRAFTS,
     UPGRADE_REVIEWS,
     UPGRADE_VALIDATIONS,
     UPGRADE_RECEIPTS,

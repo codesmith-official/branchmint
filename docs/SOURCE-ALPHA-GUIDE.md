@@ -238,3 +238,9 @@ The mandatory pre-push check covers clean-tree verification, secret-pattern chec
 ## License
 
 Private development repository. The owner has not chosen a public license or authorized public distribution yet.
+
+### Mixed or unverified npm lockfiles
+
+BranchMint refuses automatic preparation when any lock entry has a private, non-public or unverified origin. The resolver must never receive such a lockfile. In the local dashboard, a fresh committed root npm report can offer **Check draft candidates**. This screen lists specific blocking lock entry paths locally (no URLs, no notification payload). It can independently draft strictly isolated public leaf versions in npm lockfile v3. Select exact versions, review, and confirm the limited public metadata lookups. Nothing is installed; private package names are not queried, and all unrelated package records remain structurally unchanged.
+
+The output is **review-only**, not a validated or installable guarantee. Save the private candidate files into a new BranchMint private state directory, then compare and validate using your authorized project tools in a disposable worktree before making any manual change. Do not share candidate files. If no isolated candidate qualifies, use your project's existing authorized package-management workflow. BranchMint will not apply this draft, bypass peer/transitive constraints, or automatically modify your source. Normal fully public npm approval, isolated validation and apply remain unchanged.

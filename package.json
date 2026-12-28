@@ -1,6 +1,6 @@
 {
   "name": "branchmint",
-  "version": "0.1.0-alpha.6",
+  "version": "0.1.0-alpha.7",
   "private": true,
   "description": "BranchMint by CodeSmith \u2014 branch-aware dependency updates with explicit approvals and compatibility validation (development alpha).",
   "type": "module",

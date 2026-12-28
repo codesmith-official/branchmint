@@ -18,7 +18,7 @@ use std::{
     time::Duration,
 };
 
-pub const USAGE: &str = "branchmint-native local STATE_DIR COMMAND [args]\nprojects | project-save FILE [replace] | project-remove ID | project-scan ID [BRANCH] | latest-report ID [BRANCH] | history ID BRANCH | history-report ID BRANCH ATTEMPT\nplan SCAN_ID SELECTIONS_JSON | approve PLAN_ID | prepare PLAN_ID RECEIPT_ID [validate] | apply RUN_ID WORKTREE | recover RUN_ID WORKTREE\nimpact PLAN_ID | repair-context RUN_ID | repair-propose RUN_ID PATCH_JSON | repair-preview CANDIDATE_ID | repair-validate CANDIDATE_ID | repair-apply REPAIR_ID WORKTREE | repair-recover REPAIR_ID WORKTREE\nignore SCAN_ID ROW_ID DAYS | unignore SCAN_ID ROW_ID DAYS\nnotifications-show | notifications-save JSON | notifications-preview PROJECT_ID | scheduler-status | scheduler-save PROJECT_ID HOURS enabled|disabled [BRANCH] | scheduler-tick [PROJECT_ID] | worker-tick | worker-watch\nstartup-status | startup-enable | startup-disable | connection-status PROJECT_ID | connection-save PROJECT_ID REFERENCE | connection-remove PROJECT_ID REFERENCE | delivery-status PROJECT_ID | delivery-send PROJECT_ID | auto-delivery-status PROJECT_ID | auto-delivery-save PROJECT_ID enabled|disabled\nshow scans|plans|receipts|runs|repair-candidates|repairs ID\nAll mutations require a locally reviewed confirmation. Worker only scans, checks separately opted-in plugin release metadata and sends previously authorized project notifications; no auto upgrades.";
+pub const USAGE: &str = "branchmint-native local STATE_DIR COMMAND [args]\nprojects | project-save FILE [replace] | project-remove ID | project-scan ID [BRANCH] | latest-report ID [BRANCH] | history ID BRANCH | history-report ID BRANCH ATTEMPT\nmixed-draft-export PROJECT_ID BRANCH DRAFT_ID (review-only, local state)\nplan SCAN_ID SELECTIONS_JSON | approve PLAN_ID | prepare PLAN_ID RECEIPT_ID [validate] | apply RUN_ID WORKTREE | recover RUN_ID WORKTREE\nimpact PLAN_ID | repair-context RUN_ID | repair-propose RUN_ID PATCH_JSON | repair-preview CANDIDATE_ID | repair-validate CANDIDATE_ID | repair-apply REPAIR_ID WORKTREE | repair-recover REPAIR_ID WORKTREE\nignore SCAN_ID ROW_ID DAYS | unignore SCAN_ID ROW_ID DAYS\nnotifications-show | notifications-save JSON | notifications-preview PROJECT_ID | scheduler-status | scheduler-save PROJECT_ID HOURS enabled|disabled [BRANCH] | scheduler-tick [PROJECT_ID] | worker-tick | worker-watch\nstartup-status | startup-enable | startup-disable | connection-status PROJECT_ID | connection-save PROJECT_ID REFERENCE | connection-remove PROJECT_ID REFERENCE | delivery-status PROJECT_ID | delivery-send PROJECT_ID | auto-delivery-status PROJECT_ID | auto-delivery-save PROJECT_ID enabled|disabled\nshow scans|plans|receipts|runs|repair-candidates|repairs ID\nAll mutations require a locally reviewed confirmation. Worker only scans, checks separately opted-in plugin release metadata and sends previously authorized project notifications; no auto upgrades.";
 fn print(v: &impl Serialize) -> Result<()> {
     println!("{}", serde_json::to_string_pretty(v)?);
     Ok(())
@@ -139,6 +139,17 @@ pub fn run(store: &Store, args: &[String]) -> Result<()> {
         }
         ["latest-report", id] | ["latest-report", id, _] => {
             print(&project::latest_report(store, id, argv.get(2).copied())?)?
+        }
+        ["mixed-draft-export", project, branch, draft] => {
+            eprintln!(
+                "Exports only the review candidate into a new private BranchMint state folder. Does not modify the project or run checks. Candidate can include private local declarations; do not share it."
+            );
+            confirm(&format!("EXPORT MIXED DRAFT {}", short(draft)?))?;
+            let (m, l) = crate::mixed_npm::draft_bytes(store, draft, project, branch)?;
+            let (token, directory) = store.create_run_directory()?;
+            store.write_run_artifact(&token, "package.json", &m)?;
+            store.write_run_artifact(&token, "package-lock.json", &l)?;
+            println!("Review-only candidate: {}", directory.display());
         }
         ["plan", id, file] => {
             let selected: Vec<approval::Selection> = read(file)?;

@@ -25,7 +25,7 @@ Codex host permissions and plugin-install consent remain intact. Browser confirm
 
 ## Actual Claude Code local marketplace
 
-For the Alpha.6 candidate use the verified archive matching your OS and CPU. The office Linux x64 archive is `BranchMint-0.1.0-alpha.6-linux-x64.tar.gz` with a matching SHA-256 sidecar only after the new native build passes. Compare the archive digest with the independently reviewed candidate record, extract into a stable local directory, and keep its folder layout. A checksum checks bytes, not publisher identity.
+For the Alpha.7 candidate use the verified archive matching your OS and CPU. The office Linux x64 archive is `BranchMint-0.1.0-alpha.7-linux-x64.tar.gz` with a matching SHA-256 sidecar only after the new native build passes. Compare the archive digest with the independently reviewed candidate record, extract into a stable local directory, and keep its folder layout. A checksum checks bytes, not publisher identity.
 
 In Claude Code 2.1.275 or newer:
 

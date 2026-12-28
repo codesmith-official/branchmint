@@ -23,7 +23,9 @@
   <a href="#connect-an-ai-assistant">AI integration</a>
 </p>
 
-> **Alpha.6 release candidate (source v0.1.0-alpha.6)** — This source is not a published release. Alpha.4 pilot and private Alpha.5 QA results do not qualify Alpha.6 binaries. Use an independently reviewed matching candidate on a disposable repository first; actual host acceptance and signing remain separate checks.
+> **Alpha.7 release candidate (source v0.1.0-alpha.7)** — This source is not a published release. Alpha.4 pilot and private Alpha.5 QA results do not qualify Alpha.7 binaries. Use an independently reviewed matching candidate on a disposable repository first; actual host acceptance and signing remain separate checks.
+
+**Alpha.7 changes:** corrected Linux systemd WorkingDirectory syntax; the exact stopped legacy BranchMint service can be repaired with explicit Start or Enable, never by replacing a conflicting service. Mixed npm lockfiles now have local blocker details and a strictly independent public leaf draft workflow. Mixed-lock drafts are review-only and cannot be applied by BranchMint; fully public supported root npm upgrades retain the existing approval and validation path. See [mixed npm lockfiles](docs/SOURCE-ALPHA-GUIDE.md#mixed-or-unverified-npm-lockfiles).
 
 ## Dependency updates without the guesswork
 
@@ -48,7 +50,7 @@ Say **"BranchMint help"**, **"Fresh scan"**, **"Last report"**, **"Check history
 
 ### Claude Code marketplace
 
-This public source branch is a release candidate only. The default public marketplace and verified Alpha.4 pilot references remain separate until exact Alpha.6 distribution is reviewed and promoted.
+This public source branch is a release candidate only. The default public marketplace and verified Alpha.4 pilot references remain separate until exact Alpha.7 distribution is reviewed and promoted.
 
 Use a matching, reviewed native archive from a verified release candidate; see [installation and checksum instructions](docs/PILOT-INSTALL.md). After extracting the Linux x64 candidate, for Claude Code 2.1.275 or newer:
 
@@ -355,7 +357,7 @@ These are local startup measurements, **not** a full-scan, RAM or network-speed 
 | Windows x64 private pilot ZIP and Desktop MCPB | Checksum, packaged API and SDK validated; unsigned Desktop UI pilot pending |
 | Actual provider connections and sends | Adapter/transport fixtures tested; fresh real-provider verification pending |
 | Cross-platform real startup, actual client installation, signed release bundles | Pending |
-| Alpha.6 distribution | Candidate source only; no promotion, final host acceptance or attestation performed by this change |
+| Alpha.7 distribution | Candidate source only; no promotion, final host acceptance or attestation performed by this change |
 
 The private Alpha.5 candidate passed 120 native tests, 59 JavaScript tests and 17 packaging tests, plus Windows and Linux synthetic package smoke. The distinct public source candidate must be rebuilt and verified independently on all supported targets. These results are not production certification.
 

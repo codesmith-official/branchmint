@@ -81,6 +81,29 @@ enum Action {
         days: u8,
         undo: bool,
     },
+    MixedNpmRows {
+        project_id: String,
+        branch: String,
+        scan_id: String,
+    },
+    MixedNpmReview {
+        project_id: String,
+        branch: String,
+        scan_id: String,
+        selections: Vec<approval::Selection>,
+    },
+    MixedNpmExport {
+        project_id: String,
+        branch: String,
+        draft_id: String,
+        confirmation: String,
+    },
+    MixedNpmPreview {
+        project_id: String,
+        branch: String,
+        intent_id: String,
+        confirmation: String,
+    },
     Plan {
         project_id: String,
         scan_id: String,
@@ -457,6 +480,56 @@ fn perform(store: &Store, request: Action) -> Result<Value> {
             project_scan(store, &project_id, &scan_id)?;
             Ok(json!({"ignored":ignore::change(store,&scan_id,&row_id,days,undo)?}))
         }
+        Action::MixedNpmRows {
+            project_id,
+            branch,
+            scan_id,
+        } => Ok(json!(crate::mixed_npm::diagnostics(
+            store,
+            &scan_id,
+            &project_id,
+            &branch
+        )?)),
+        Action::MixedNpmReview {
+            project_id,
+            branch,
+            scan_id,
+            selections,
+        } => Ok(json!(crate::mixed_npm::review(
+            store,
+            &scan_id,
+            &project_id,
+            &branch,
+            &selections
+        )?)),
+        Action::MixedNpmExport {
+            project_id,
+            branch,
+            draft_id,
+            confirmation,
+        } => {
+            let prefix = draft_id.get(..12).ok_or("Invalid draft id")?;
+            if confirmation != format!("EXPORT MIXED DRAFT {prefix}") {
+                return Err("Explicit local export confirmation required".into());
+            }
+            let (m, l) = crate::mixed_npm::draft_bytes(store, &draft_id, &project_id, &branch)?;
+            let (token, directory) = store.create_run_directory()?;
+            store.write_run_artifact(&token, "package.json", &m)?;
+            store.write_run_artifact(&token, "package-lock.json", &l)?;
+            Ok(json!({"directory":directory,"draftId":draft_id}))
+        }
+        Action::MixedNpmPreview {
+            project_id,
+            branch,
+            intent_id,
+            confirmation,
+        } => Ok(json!(crate::mixed_npm::preview(
+            store,
+            &intent_id,
+            &project_id,
+            &branch,
+            &confirmation
+        )?)),
         Action::Plan {
             project_id,
             scan_id,
@@ -1033,6 +1106,37 @@ mod tests {
                 .is_empty()
         );
     }
+    #[test]
+    fn mixed_draft_portal_rejects_unsigned_or_foreign_inputs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::new(&tmp.path().join("state")).unwrap();
+        let id = "a".repeat(64);
+        let actions = [
+            json!({"action":"mixed_npm_rows","project_id":"missing","branch":"main","scan_id":id}),
+            json!({"action":"mixed_npm_review","project_id":"missing","branch":"main","scan_id":id,"selections":[]}),
+            json!({"action":"mixed_npm_preview","project_id":"missing","branch":"main","intent_id":id,"confirmation":"DRAFT MIXED aaaaaaaaaaaa"}),
+            json!({"action":"mixed_npm_export","project_id":"missing","branch":"main","draft_id":id,"confirmation":"EXPORT MIXED DRAFT aaaaaaaaaaaa"}),
+        ];
+        for raw in actions {
+            let mut extra = raw.clone();
+            extra["apply"] = json!(true);
+            assert!(serde_json::from_value::<Action>(extra).is_err());
+            assert!(perform(&store, serde_json::from_value::<Action>(raw).unwrap()).is_err());
+        }
+        assert!(
+            store
+                .artifact_ids(state::MIXED_NPM_INTENTS)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            store
+                .artifact_ids(state::MIXED_NPM_DRAFTS)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
     #[test]
     fn chat_link_never_contains_the_browser_bearer() {
         let portal = ChatPortal {

@@ -2,7 +2,7 @@
   "name": "branchmint",
   "displayName": "BranchMint by CodeSmith",
   "icon": "./assets/branchmint-logo.png",
-  "version": "0.1.0-alpha.6",
+  "version": "0.1.0-alpha.7",
   "description": "Branch-aware dependency reports, explicit approvals, and minimal compatibility repairs on locally authorized repositories.",
   "author": {
     "name": "CodeSmith"
