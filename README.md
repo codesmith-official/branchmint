@@ -23,7 +23,7 @@
   <a href="#connect-an-ai-assistant">AI integration</a>
 </p>
 
-> **Alpha.7 release candidate (source v0.1.0-alpha.7)** — This source is not a published release. Alpha.4 pilot and private Alpha.5 QA results do not qualify Alpha.7 binaries. Use an independently reviewed matching candidate on a disposable repository first; actual host acceptance and signing remain separate checks.
+> **Alpha.7 prerelease (v0.1.0-alpha.7)** — [Install notes and verified release assets](https://github.com/codesmith-official/branchmint/releases/tag/v0.1.0-alpha.7). All four native platform builds, the combined marketplace, and seven live Linux npm framework upgrade scenarios passed CI [#14](https://github.com/codesmith-official/branchmint/actions/runs/52385855028). Windows Claude Code installation and MCP connection passed in an isolated configuration. The release is unsigned; use a disposable test repository first. Actual office Linux/macOS Claude UI and real provider delivery remain separate checks.
 
 **Alpha.7 changes:** corrected Linux systemd WorkingDirectory syntax; the exact stopped legacy BranchMint service can be repaired with explicit Start or Enable, never by replacing a conflicting service. Mixed npm lockfiles now have local blocker details and a strictly independent public leaf draft workflow. Mixed-lock drafts are review-only and cannot be applied by BranchMint; fully public supported root npm upgrades retain the existing approval and validation path. See [mixed npm lockfiles](docs/SOURCE-ALPHA-GUIDE.md#mixed-or-unverified-npm-lockfiles).
 
@@ -50,17 +50,7 @@ Say **"BranchMint help"**, **"Fresh scan"**, **"Last report"**, **"Check history
 
 ### Claude Code marketplace
 
-This public source branch is a release candidate only. The default public marketplace and verified Alpha.4 pilot references remain separate until exact Alpha.7 distribution is reviewed and promoted.
-
-Use a matching, reviewed native archive from a verified release candidate; see [installation and checksum instructions](docs/PILOT-INSTALL.md). After extracting the Linux x64 candidate, for Claude Code 2.1.275 or newer:
-
-```text
-/plugin install branchmint --marketplace /absolute/path/to/extracted-candidate
-```
-
-Open a fresh session in a disposable test Git repository and try `/branchmint:branchmint-help` or say “Open BranchMint”. No Bash, Node, Rust, or manually edited MCP configuration is needed for the packaged scanner (Git is required for Git projects and actual npm validation uses trusted project tools).
-
-**Planned public default install**, available only after the combined distribution is built, verified, and promoted:
+Install the **Alpha.7 prerelease** from the canonical public marketplace. Claude Code 2.1.275 or newer supports this one command:
 
 ```text
 /plugin install branchmint --marketplace codesmith-official/branchmint
@@ -73,7 +63,10 @@ Or use the two-step equivalent:
 /plugin install branchmint@codesmith
 ```
 
-Marketplace registration alone does not install the plugin. The combined MCP bundle uses native OS selection for Windows x64, Linux x64, Intel and Apple Silicon macOS. Windows/Linux ARM64 are not supported by that bundle. Until promotion, the public default catalog may still refer to the previous source or release; do not assume it installs this candidate. See [marketplace release workflow](docs/UNIVERSAL-CLAUDE-MARKETPLACE.md). Preserve host trust prompts.
+Marketplace registration alone does not install the plugin. The default catalog pins the exact reviewed [Alpha.7 distribution](https://github.com/codesmith-official/branchmint/tree/distribution/claude-v0.1.0-alpha.7) to one immutable Git commit. The combined MCP bundle automatically selects Windows x64, Linux x64, Intel macOS or Apple Silicon macOS; Windows/Linux ARM64 are not supported. No manual MCP settings or separate runtime download are needed.
+
+Already using an older BranchMint version? Refresh the CodeSmith marketplace and use Claude Code's plugin update option, or uninstall/reinstall BranchMint if it cannot update. Start a fresh session in a disposable test Git repository and try `/branchmint:branchmint-help` or say "Open BranchMint". Preserve host trust prompts. Git is required for Git projects, and actual npm validation uses trusted project tools. For manual archive verification and offline extraction, see the [prerelease assets](https://github.com/codesmith-official/branchmint/releases/tag/v0.1.0-alpha.7) and [marketplace release workflow](docs/UNIVERSAL-CLAUDE-MARKETPLACE.md).
+
 
 <details>
 <summary><strong>Build and run from source (Windows / macOS / Linux)</strong></summary>
@@ -306,7 +299,7 @@ Your host LLM interprets the wording; Rust validates the exact path and branch, 
 | NuGet | Tracked supported project lock snapshots, listed stable public catalog reporting; no production upgrade execution or proven source/compatibility from lock alone. |
 | Mixed roots | Separate report groups and exact-name permissions per ecosystem; nested Node and additional managers are report-only. |
 | Security advisory feeds | Not implemented; engine dependencies audited separately. |
-| Platforms | Windows x64, Linux x64 and macOS Intel/Apple Silicon candidate package targets; actual combined host acceptance pending. |
+| Platforms | Windows x64, Linux x64 and Intel/Apple Silicon macOS verified native package targets; Windows universal Claude install verified. |
 
 ## Architecture
 
@@ -356,10 +349,10 @@ These are local startup measurements, **not** a full-scan, RAM or network-speed 
 | Local MCP / Claude marketplace source structure | Both source registration routes; actual Windows packaged Claude Code MCP connection passed |
 | Windows x64 private pilot ZIP and Desktop MCPB | Checksum, packaged API and SDK validated; unsigned Desktop UI pilot pending |
 | Actual provider connections and sends | Adapter/transport fixtures tested; fresh real-provider verification pending |
-| Cross-platform real startup, actual client installation, signed release bundles | Pending |
-| Alpha.7 distribution | Candidate source only; no promotion, final host acceptance or attestation performed by this change |
+| Cross-platform real startup, actual client installation, signed release bundles | Linux unit syntax verified; Windows Claude Code install and connection passed. Real office Linux/macOS Claude UI, startup activation and signing remain pending. |
+| Alpha.7 distribution | Published unsigned prerelease; four-platform CI + universal artifact verification and Windows Claude Code install passed; no attestation. |
 
-The private Alpha.5 candidate passed 120 native tests, 59 JavaScript tests and 17 packaging tests, plus Windows and Linux synthetic package smoke. The distinct public source candidate must be rebuilt and verified independently on all supported targets. These results are not production certification.
+Alpha.7 passed the actual four-target native package matrix, universal assembly and seven live Linux npm framework upgrades plus a mixed-lock public-leaf draft test. The mixed-lock draft is review-only, and pnpm, Yarn, Bun, Composer and NuGet remain report-only in the public release. These results are not production certification.
 
 ## Development
 
