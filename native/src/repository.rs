@@ -200,6 +200,8 @@ const ROOT_FILES: &[&str] = &[
     ".yarnrc",
     ".yarnrc.yml",
     "bunfig.toml",
+    "Cargo.toml",
+    "Cargo.lock",
 ];
 fn check_filename(name: &str) -> Result<()> {
     if !ROOT_FILES.contains(&name) {

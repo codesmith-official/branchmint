@@ -48,7 +48,11 @@ pub(crate) const UPGRADE_RECEIPTS: &str = "upgrade-receipts-v1";
 pub(crate) const UPGRADE_INTENTS: &str = "upgrade-intents-v1";
 pub(crate) const UPGRADE_PREPARE_RECEIPTS: &str = "upgrade-prepare-receipts-v1";
 pub(crate) const UPGRADE_PREPARED: &str = "upgrade-prepared-v1";
+#[cfg(test)]
+pub(crate) const CARGO_LOCAL_FIXTURE: &str = "cargo-local-fixture-v1";
 const KINDS: &[&str] = &[
+    #[cfg(test)]
+    CARGO_LOCAL_FIXTURE,
     SCANS,
     PLANS,
     RECEIPTS,

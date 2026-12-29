@@ -16,7 +16,7 @@ use std::path::Path;
 mod berry;
 pub mod intent;
 #[cfg(target_os = "linux")]
-mod local_runtime_linux;
+pub(crate) mod local_runtime_linux;
 pub(crate) mod portal_flow;
 pub mod runner;
 pub mod transaction;

@@ -29,7 +29,7 @@ permissions:
 jobs:
   unit:
     # Avoid duplicate staging push builds competing with the one explicit full proof run.
-    if: ${{ !(github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha11-candidate') && (github.event_name != 'workflow_dispatch' || !inputs.native_qualification_no_upload || (github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha11-candidate' && !inputs.live_fixture && !inputs.pilot_package && !inputs.universal_package && !inputs.attest_public_universal)) }}
+    if: ${{ !(github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/cargo-direct-qualification-candidate') && !(github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha11-candidate') && (github.event_name != 'workflow_dispatch' || !inputs.native_qualification_no_upload || (github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha11-candidate' && !inputs.live_fixture && !inputs.pilot_package && !inputs.universal_package && !inputs.attest_public_universal)) }}
     strategy:
       fail-fast: false
       matrix:
@@ -100,7 +100,7 @@ jobs:
           retention-days: 7
 
   universal:
-    if: github.event_name == 'workflow_dispatch' && !inputs.native_qualification_no_upload && inputs.universal_package
+    if: ${{ !(github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/cargo-direct-qualification-candidate') && github.event_name == 'workflow_dispatch' && !inputs.native_qualification_no_upload && inputs.universal_package }}
     needs: unit
     # Standard Intel macOS hosted runner avoids the constrained ARM64 assembly queue.
     # Apple's own lipo combines and verifies the exact Intel + ARM64 thin binaries.
@@ -410,3 +410,88 @@ jobs:
           http_log="$RUNNER_TEMP/bm-qualified-berry/http.log"
           node native/yarn-berry-portal-smoke.mjs | tee "$http_log"
           grep -F 'DIRECT_LINUX_YARN_BERRY_AUTHENTICATED_HTTP_APPLY_OK' "$http_log"
+
+  # Dispatch only one standard public Linux job on the exact reviewed direct
+  # branch. No upload, release, credentialed checkout or runtime installation.
+  cargo-direct-qualification:
+    if: github.event_name == 'workflow_dispatch' && inputs.live_fixture && !inputs.native_qualification_no_upload && !inputs.pilot_package && !inputs.universal_package && !inputs.attest_public_universal && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/cargo-direct-qualification-candidate'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - name: Pin exact public branch and preinstalled independent Rust core
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test "$GITHUB_REPOSITORY_ID" = 1509762258
+          test "$GITHUB_REF" = refs/heads/release/cargo-direct-qualification-candidate
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse --show-object-format)" = sha1
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          # No rustup invocation, installer, downloaded runtime or self-derived
+          # trust. Stable path is allowed only when exact named root is absent,
+          # and the independent core must match every pinned byte.
+          root="$HOME/.rustup/toolchains/1.100.1-x86_64-unknown-linux-gnu"
+          if test ! -e "$root"; then root="$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu"; fi
+          test -d "$root"
+          python3 -B -I scripts/verify-cargo-direct-runtime.py --root "$root"
+          echo "BM_CARGO_REVIEWED_ROOT=$root" >> "$GITHUB_ENV"
+      - name: Build exact locked native fixture and run pure guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Standard public build dependencies in Cargo.lock only; a fresh
+          # local build home. Separate synthetic manager cache is later isolated.
+          mkdir -p "$RUNNER_TEMP/bm-cargo-build-home" "$RUNNER_TEMP/bm-cargo-build-cache" "$RUNNER_TEMP/bm-cargo-build-target"
+          root="$BM_CARGO_REVIEWED_ROOT"
+          python3 -B -I scripts/verify-cargo-direct-runtime.py --root "$root"
+          export HOME="$RUNNER_TEMP/bm-cargo-build-home"
+          export CARGO_HOME="$RUNNER_TEMP/bm-cargo-build-cache"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/bm-cargo-build-target"
+          export RUSTC="$root/bin/rustc" RUSTDOC="$root/bin/rustdoc"
+          export PATH="$root/bin:/usr/bin:/bin"
+          export CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+          export CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse CARGO_NET_RETRY=0
+          run_cargo() {
+            env -i HOME="$HOME" PATH="$PATH" CARGO_HOME="$CARGO_HOME" CARGO_TARGET_DIR="$CARGO_TARGET_DIR" \
+              RUSTC="$RUSTC" RUSTDOC="$RUSTDOC" CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 \
+              CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse CARGO_NET_RETRY=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+              "$root/bin/cargo" "$@"
+          }
+          run_cargo test --locked --manifest-path native/Cargo.toml --lib --no-run
+          run_cargo test --offline --locked --manifest-path native/Cargo.toml --lib cargo_ -- --test-threads=1
+          run_cargo check --offline --locked --manifest-path native/Cargo.toml --lib
+      - name: Direct authenticated native Cargo apply and fresh-server recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$BM_CARGO_REVIEWED_ROOT"
+          python3 -B -I scripts/verify-cargo-direct-runtime.py --root "$root"
+          mkdir -p "$RUNNER_TEMP/bm-cargo-direct-fixture"
+          export HOME="$RUNNER_TEMP/bm-cargo-build-home"
+          export CARGO_HOME="$RUNNER_TEMP/bm-cargo-build-cache"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/bm-cargo-build-target"
+          export RUSTC="$root/bin/rustc" RUSTDOC="$root/bin/rustdoc"
+          export PATH="$root/bin:/usr/bin:/bin"
+          export CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+          # Direct-only flags. Captured fixture env is explicitly not inherited.
+          unset BRANCHMINT_CARGO_FIXTURE_ROOT BRANCHMINT_CARGO_FIXTURE_TOOLCHAIN BM_CARGO_APPROVED_HTTP_FIXTURE BRANCHMINT_APPROVED_SYNTHETIC_CARGO_TEST
+          export BRANCHMINT_APPROVED_DIRECT_CARGO_TEST=1
+          export BRANCHMINT_CARGO_DIRECT_TOOLCHAIN="$root"
+          export BRANCHMINT_CARGO_DIRECT_FIXTURE_ROOT="$RUNNER_TEMP/bm-cargo-direct-fixture"
+          log="$RUNNER_TEMP/bm-cargo-direct-http.log"
+          env -i HOME="$HOME" PATH="$PATH" CARGO_HOME="$CARGO_HOME" CARGO_TARGET_DIR="$CARGO_TARGET_DIR" \
+            RUSTC="$RUSTC" RUSTDOC="$RUSTDOC" CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 \
+            GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+            BRANCHMINT_APPROVED_DIRECT_CARGO_TEST=1 BRANCHMINT_CARGO_DIRECT_TOOLCHAIN="$root" BRANCHMINT_CARGO_DIRECT_FIXTURE_ROOT="$BRANCHMINT_CARGO_DIRECT_FIXTURE_ROOT" \
+            "$root/bin/cargo" test --offline --locked --manifest-path native/Cargo.toml --lib cargo_direct_fixture_http -- --ignored --nocapture --test-threads=1 | tee "$log"
+          test "$(grep -c 'DIRECT_CARGO_HTTP_SOURCE_PROOF_OK ' "$log")" = 2
+          grep -F 'CARGO_DIRECT_NATIVE_HTTP_APPLY_OK' "$log"
+          grep -F 'CARGO_DIRECT_NATIVE_HTTP_RECOVERY_OK' "$log"
+          grep -F 'test result: ok. 2 passed; 0 failed;' "$log"
+          python3 -B -I scripts/verify-cargo-direct-runtime.py --root "$root"

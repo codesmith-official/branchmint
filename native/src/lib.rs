@@ -6,6 +6,8 @@ pub mod approval;
 pub mod archive_proof;
 pub mod auto_delivery;
 pub mod cli;
+pub mod cargo_report;
+pub mod cargo_local_source;
 pub mod compatibility;
 pub mod composer;
 pub mod composer_source_proof;

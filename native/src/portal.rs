@@ -34,6 +34,18 @@ struct Portal {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
+    #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+    CargoFixture {
+        project_id: String,
+        branch: String,
+        request: crate::cargo_report::native_fixture::portal_fixture::Request,
+    },
+    #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+    CargoDirectFixture {
+        project_id: String,
+        branch: String,
+        request: crate::cargo_report::native_fixture::portal_fixture::Request,
+    },
     Projects,
     ProjectRemove {
         project_id: String,
@@ -377,6 +389,10 @@ fn report_view(store: &Store, latest: project::LatestReport) -> Result<Value> {
 }
 fn perform(store: &Store, request: Action) -> Result<Value> {
     match request {
+        #[cfg(all(test, target_os = "linux", target_arch="x86_64"))]
+        Action::CargoFixture { project_id, branch, request } => crate::cargo_report::native_fixture::portal_fixture::perform(crate::cargo_report::native_fixture::portal_fixture::Mode::Captured,store,&project_id,&branch,request),
+        #[cfg(all(test, target_os = "linux", target_arch="x86_64"))]
+        Action::CargoDirectFixture { project_id, branch, request } => crate::cargo_report::native_fixture::portal_fixture::perform(crate::cargo_report::native_fixture::portal_fixture::Mode::Direct,store,&project_id,&branch,request),
         Action::UpgradeReadiness => Ok(crate::upgrade::readiness()),
         Action::UpgradeOperationStatus { project_id, branch } => {
             crate::upgrade::portal_flow::operation_status(store, &project_id, &branch)
@@ -1142,6 +1158,10 @@ async fn action(State(p): State<Arc<Portal>>, Json(request): Json<Action>) -> Re
     // These local operations may encounter untrusted process/registry or OS
     // errors. Return only a bounded action-specific category, never raw output.
     let alt_error = match &request {
+        #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+        Action::CargoFixture { .. } | Action::CargoDirectFixture { .. } => {
+            Some("Isolated Cargo fixture refused; inspect signed scope and consent.")
+        }
         Action::UpgradeDraft { .. } | Action::UpgradeRuntimePreview { .. } => Some(
             "Upgrade unavailable: manager qualification, selected branch, fresh report or runtime identity must be reviewed.",
         ),
@@ -1750,4 +1770,158 @@ mod tests {
         assert!(!allowed_request(&p, &h, true));
         assert!(!allowed_request(&p, &h, false));
     }
+}
+
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+async fn exercise_cargo_fixture_http(mode:crate::cargo_report::native_fixture::portal_fixture::Mode,interrupt: bool) {
+    use crate::{cargo_report::native_fixture::portal_fixture as cargo, repository};
+    let root = cargo::fixture(mode).unwrap();
+    let t = tempfile::tempdir_in(root).unwrap();
+    let repo = t.path().join("repo");
+    let state = t.path().join("state");
+    let assets = t.path().join("assets");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::create_dir(&assets).unwrap();
+    fs::write(assets.join("index.html"), b"synthetic").unwrap();
+    let b = cargo::source_bytes(mode).unwrap();
+    let a = cargo::captured_after();
+    let paths = [repo.join("Cargo.toml"), repo.join("Cargo.lock")];
+    let source = repo.join("src/lib.rs");
+    let other = repo.join("unrelated.txt");
+    for i in 0..2 {
+        fs::write(&paths[i], &b[i]).unwrap();
+    }
+    fs::write(&source, &b[2]).unwrap();
+    fs::write(&other, b"preserved synthetic bytes").unwrap();
+    for args in [
+        &["init", "-b", "main"][..],
+        &["config", "user.name", "Fixture"],
+        &["config", "user.email", "fixture@example.invalid"],
+        &["config", "core.autocrlf", "false"],
+        &[
+            "add",
+            "Cargo.toml",
+            "Cargo.lock",
+            "src/lib.rs",
+            "unrelated.txt",
+        ],
+        &["commit", "-m", "synthetic Cargo HTTP fixture"],
+    ] {
+        repository::git(&repo, args).unwrap();
+    }
+    let store = Store::new(&state).unwrap();
+    let profile:project::Input=serde_json::from_value(json!({"id":mode.project(),"name":"Synthetic Cargo","repo":repo,"defaultBranch":"main","branches":["main"],"publicNpm":false,"allowedScopes":[]})).unwrap();
+    project::save(&store, profile, false, &format!("REGISTER PROJECT {}",mode.project())).unwrap();
+    let (listener, p) = bind_portal(store, &assets).await.unwrap();
+    let host = p.host.clone();
+    let origin = p.origin.clone();
+    let bearer = p.token.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, router(p)).await.unwrap() });
+    let paths1 = paths.clone();
+    let b1 = b.clone();
+    let a1 = a.clone();
+    let source1 = source.clone();
+    let other1 = other.clone();
+    let receipt=tokio::task::spawn_blocking(move||{
+        let agent=ureq::Agent::config_builder().proxy(None).http_status_as_error(false).timeout_global(Some(std::time::Duration::from_secs(if mode==cargo::Mode::Direct{600}else{180}))).build().new_agent();
+        let call_as=|action:&str,request:Value,auth:bool,branch:&str|{
+            let body=json!({"action":action,"project_id":mode.project(),"branch":branch,"request":request});
+            let mut req=agent.post(format!("{origin}/api/action")).header("host",&host).header("origin",&origin).header("content-type","application/json");
+            if auth{req=req.header("authorization",format!("Bearer {bearer}"));}
+            let mut res=req.send(serde_json::to_vec(&body).unwrap()).unwrap();let status=res.status().as_u16();let val:Value=serde_json::from_str(&res.body_mut().read_to_string().unwrap()).unwrap_or(Value::Null);
+            (status,val["data"].clone())
+        };
+        let call=|request:Value,auth:bool,branch:&str|call_as(mode.action(),request,auth,branch);
+        let other_action=if mode==cargo::Mode::Direct{"cargo_fixture"}else{"cargo_direct_fixture"};
+        let review=json!({"step":"review","selected":"base64","from":"0.22.1","target":"0.23.1","confirmation":mode.review()});
+        assert_eq!(call_as(other_action,review.clone(),true,"main").0,400);
+        assert_eq!(call(review.clone(),false,"main").0,403);assert_eq!(call(review.clone(),true,"elsewhere").0,400);
+        let mut bad=review.clone();bad["target"]=json!("0.23.2");assert_eq!(call(bad,true,"main").0,400);
+        let (status,i)=call(review,true,"main");assert_eq!(status,200);assert_eq!(i["fixtureProofOnly"],true);assert_eq!(i["approvedArchives"].as_array().unwrap().len(),3);assert_eq!(i["sourceMode"],mode.label());
+        assert_eq!(i["coreInventory"].is_string(),mode==cargo::Mode::Direct);
+        let prepare=json!({"step":"prepare","intent_id":i["intentId"],"confirmation":i["confirmation"],"runtime_confirmation":i["runtimeConfirmation"],"trusted_checks_confirmation":i["trustedChecksConfirmation"]});
+        assert_eq!(call_as(other_action,prepare.clone(),true,"main").0,400);
+        let mut bad=prepare.clone();bad["runtime_path"]=json!("/unreviewed/runtime");assert_ne!(call(bad,true,"main").0,200);
+        let mut bad=prepare.clone();bad["runtime_confirmation"]=json!("YES");assert_eq!(call(bad,true,"main").0,400);
+        let mut bad=prepare.clone();bad["trusted_checks_confirmation"]=json!("YES");assert_eq!(call(bad,true,"main").0,400);
+        fs::write(&other1,b"unreviewed dirty source").unwrap();assert_eq!(call(prepare.clone(),true,"main").0,400);fs::write(&other1,b"preserved synthetic bytes").unwrap();
+        let (status,c)=call(prepare.clone(),true,"main");assert_eq!(status,200);assert_eq!(c["status"],"fixture_validated");assert_eq!(c["nativeReport"],2);assert_eq!(c["sourceMode"],mode.label());
+        assert_eq!(c["directProof"].as_str().is_some_and(|p|p.len()==64),mode==cargo::Mode::Direct);
+        assert_eq!(call(prepare,true,"main").0,400);
+        for i in 0..2{assert_eq!(fs::read(&paths1[i]).unwrap(),b1[i]);}
+        let cid=c["candidateId"].as_str().unwrap();let approve=json!({"step":"approve","candidate_id":cid,"confirmation":format!("{} {}",mode.approve(),&cid[..12])});
+        let (status,r)=call(approve.clone(),true,"main");assert_eq!(status,200);assert_eq!(call(approve,true,"main").0,400);
+        let rid=r["receiptId"].as_str().unwrap();assert_eq!(call(json!({"step":"status","receipt_id":rid}),true,"main").1["status"],"approved");
+        let apply=json!({"step":"apply","receipt_id":rid,"confirmation":format!("{} {}",mode.apply(),&rid[..12]),"interrupt":interrupt});
+        let mut bad=apply.clone();bad["confirmation"]=json!("YES");assert_eq!(call(bad,true,"main").0,400);
+        assert_eq!(call_as(other_action,apply.clone(),true,"main").0,400);
+        let (status,result)=call(apply.clone(),true,"main");assert_eq!(status,200);assert_eq!(result["status"],if interrupt{"recovery_required"}else{"applied"});
+        assert_eq!(call(apply,true,"main").0,400);
+        assert_eq!(fs::read(&paths1[0]).unwrap(),a1[0]);assert_eq!(fs::read(&paths1[1]).unwrap(),if interrupt{&b1[1]}else{&a1[1]}.clone());
+        assert_eq!(fs::read(&source1).unwrap(),b1[2]);assert_eq!(fs::read(&other1).unwrap(),b"preserved synthetic bytes");
+        rid.to_owned()
+    }).await.unwrap();
+    server.abort();
+    let _ = server.await;
+    let (listener, p) = bind_portal(Store::new(&state).unwrap(), &assets)
+        .await
+        .unwrap();
+    let host = p.host.clone();
+    let origin = p.origin.clone();
+    let bearer = p.token.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, router(p)).await.unwrap() });
+    tokio::task::spawn_blocking(move||{
+        let agent=ureq::Agent::config_builder().proxy(None).http_status_as_error(false).timeout_global(Some(std::time::Duration::from_secs(60))).build().new_agent();
+        let call=|request:Value|{
+            let body=json!({"action":mode.action(),"project_id":mode.project(),"branch":"main","request":request});
+            let mut res=agent.post(format!("{origin}/api/action")).header("host",&host).header("origin",&origin).header("authorization",format!("Bearer {bearer}")).header("content-type","application/json").send(serde_json::to_vec(&body).unwrap()).unwrap();
+            let status=res.status().as_u16();let val:Value=serde_json::from_str(&res.body_mut().read_to_string().unwrap()).unwrap();
+            (status,val["data"].clone())
+        };
+        let status=json!({"step":"status","receipt_id":receipt});
+        let reopened=call(status.clone()).1;
+        assert_eq!(reopened["status"],if interrupt{"recovery_required"}else{"applied"});
+        assert_eq!(reopened["sourceMode"],mode.label());
+        assert_eq!(reopened["directProof"].as_str().is_some_and(|p|p.len()==64),mode==cargo::Mode::Direct);
+        let recover=json!({"step":"recover","receipt_id":receipt,"confirmation":format!("{} {}",mode.recover(),&receipt[..12])});
+        if interrupt{
+            let mut bad=recover.clone();bad["confirmation"]=json!("YES");assert_eq!(call(bad).0,400);
+            fs::write(&paths[0],b"unknown external bytes").unwrap();assert_eq!(call(recover.clone()).0,400);assert_eq!(fs::read(&paths[0]).unwrap(),b"unknown external bytes");
+            fs::write(&paths[0],&a[0]).unwrap();
+            assert_eq!(call(recover.clone()).1["status"],"rolled_back");assert_eq!(call(recover).0,400);assert_eq!(call(status).1["status"],"rolled_back");
+            for i in 0..2{assert_eq!(fs::read(&paths[i]).unwrap(),b[i]);}
+        }else{assert_eq!(call(recover).0,400);}
+        assert_eq!(fs::read(&source).unwrap(),b[2]);assert_eq!(fs::read(&other).unwrap(),b"preserved synthetic bytes");
+    }).await.unwrap();
+    server.abort();
+    println!(
+        "CARGO_{}_NATIVE_HTTP_{}_OK",
+        if mode==cargo::Mode::Direct{"DIRECT"}else{"CAPTURED"},
+        if interrupt { "RECOVERY" } else { "APPLY" }
+    );
+}
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "approved exact offline Cargo fixture, actual loopback only"]
+async fn cargo_captured_fixture_http_apply() {
+    exercise_cargo_fixture_http(crate::cargo_report::native_fixture::portal_fixture::Mode::Captured,false).await;
+}
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "approved exact offline Cargo fixture, actual loopback only"]
+async fn cargo_captured_fixture_http_recovery() {
+    exercise_cargo_fixture_http(crate::cargo_report::native_fixture::portal_fixture::Mode::Captured,true).await;
+}
+
+#[cfg(all(test,target_os="linux",target_arch="x86_64"))]
+#[tokio::test(flavor="multi_thread")]
+#[ignore="explicit approved fixed public Cargo direct source, actual native runtime and loopback only"]
+async fn cargo_direct_fixture_http_apply(){
+ exercise_cargo_fixture_http(crate::cargo_report::native_fixture::portal_fixture::Mode::Direct,false).await;
+}
+#[cfg(all(test,target_os="linux",target_arch="x86_64"))]
+#[tokio::test(flavor="multi_thread")]
+#[ignore="explicit approved fixed public Cargo direct source, actual native runtime and loopback only"]
+async fn cargo_direct_fixture_http_recovery(){
+ exercise_cargo_fixture_http(crate::cargo_report::native_fixture::portal_fixture::Mode::Direct,true).await;
 }

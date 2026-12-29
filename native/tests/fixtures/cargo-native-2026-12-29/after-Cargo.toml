@@ -1,0 +1,9 @@
+[package]
+name = "branchmint-cargo-fixture"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+base64 = "=0.23.1"
+itoa = "=1.0.19"
