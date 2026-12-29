@@ -1,4 +1,4 @@
-//! Local authenticated portal orchestration. Linux x64 qualified root pnpm v9, Yarn Classic and Bun selected updates.
+//! Local authenticated portal orchestration. Linux x64 qualified root pnpm v9, Yarn Classic, exact Yarn Berry and Bun selected updates.
 //! No MCP/CLI routes call these functions. A consumed request is never retried.
 use super::{Adapter, intent, runner, transaction};
 use crate::{
@@ -214,7 +214,7 @@ pub(crate) fn report_scope(
         value["expectedVersion"] = json!("4.19.0");
         if !super::portal_adapter_enabled(adapter) {
             value["reason"] = json!(
-                "Yarn Berry remains report-only; separate archive/action qualification required"
+                "Yarn Berry selected upgrades require the qualified Linux x64 platform and exact runtime/archive scope"
             );
             return Some(value);
         }
@@ -815,7 +815,10 @@ mod tests {
                 cfg!(all(target_os = "linux", target_arch = "x86_64"))
                     && matches!(
                         adapter,
-                        Adapter::PnpmV9 | Adapter::YarnClassic | Adapter::BunText
+                        Adapter::PnpmV9
+                            | Adapter::YarnClassic
+                            | Adapter::YarnBerry
+                            | Adapter::BunText
                     )
             );
         }
@@ -1166,12 +1169,12 @@ mod tests {
             std::env::var("BRANCHMINT_APPROVED_DIRECT_LINUX_PORTAL_TEST").as_deref(),
             Ok("1")
         );
-        assert!(!Policy::Production.allowed(Adapter::YarnBerry));
+        assert!(Policy::Production.allowed(Adapter::YarnBerry));
         actual_local_portal_exact_selected_flow(
             &[(Adapter::YarnBerry, "yarn-berry", "yarn.lock")],
             runner::resolve_installed,
             false,
-            Policy::LinuxCandidate,
+            Policy::Production,
         );
     }
     #[cfg(any(windows, target_os = "linux"))]

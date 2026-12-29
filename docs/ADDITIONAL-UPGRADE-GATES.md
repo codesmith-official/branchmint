@@ -1,11 +1,13 @@
 # Additional dependency-manager upgrade gates (private development)
 
-> Historical design/qualification contract. The public Alpha.9 release adds only independently qualified Linux x64 root pnpm v9, Yarn Classic 1.22.22 and Bun 1.5.0 text v2; all other manager/platform gates remain closed pending evidence.
+> Historical design/qualification contract. The public Alpha.9 release adds only independently qualified Linux x64 root pnpm v9, Yarn Classic 1.22.22 and Bun 1.5.0 text v2; all other manager/platform gates remain closed in Alpha.9. Unreleased Alpha.10 candidate adds exact Linux x64 root Berry 4.19.0 metadata v10/cacheKey10c0 direct stable unscoped public leaf only after CI #33 direct Action qualification; final release verification remains pending.
 
-Current public alpha and this private source still permit application only through
-the established root npm v2/v3 path. Additional reports **do not** grant
-permission to resolve, execute, or write dependency changes. This is not a
-release claim. No office project was used.
+## Historical pre-Alpha.9 development record
+
+At this recorded stage, application was limited to the established root npm
+v2/v3 path. Additional reports **did not** grant permission to resolve, execute,
+or write dependency changes. These historical fixture results are not current
+release claims; see the status banner above. No office project was used.
 
 ## Narrow pnpm v9 review
 
@@ -174,6 +176,7 @@ owner-approved synthetic fixture routing; it is not part of ordinary offline tes
 
 Production direct source/registry and archive proof retrieval, installed-runtime
 trust and actual host acceptance, local review/confirmation UX and authorized
-live validation remain distinct gates. Production additional-manager apply stays
-disabled. Berry cache checksum is never treated as npm dist integrity; no
-synthetic proof substitutes for actual production validation.
+live validation remain distinct gates. At the historical stage recorded here,
+production additional-manager apply stayed disabled; current qualified scopes
+are listed above. Berry cache checksum is never treated as npm dist integrity;
+no synthetic proof substitutes for actual production validation.

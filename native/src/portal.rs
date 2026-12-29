@@ -1359,28 +1359,18 @@ mod tests {
         direct_linux_node_production_actions(crate::upgrade::Adapter::BunText, "bun", "bun.lock");
     }
     #[test]
-    #[ignore = "explicit owner-approved direct public Linux Berry production action qualification (test binary only)"]
+    #[ignore = "explicit owner-approved direct public Linux Berry production action qualification"]
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     fn direct_linux_yarn_berry_production_actions() {
         let adapter = crate::upgrade::Adapter::YarnBerry;
-        assert!(!crate::upgrade::portal_adapter_enabled(adapter));
-        crate::upgrade::with_berry_action_qualification(|| {
-            assert!(crate::upgrade::portal_adapter_enabled(adapter));
-            assert!(
-                std::thread::spawn(move || !crate::upgrade::portal_adapter_enabled(adapter))
-                    .join()
-                    .unwrap()
-            );
-            assert_eq!(
-                crate::upgrade::readiness()["yarnBerry"]["state"],
-                "approval_available"
-            );
-            direct_linux_node_production_actions(adapter, "yarn-berry", "yarn.lock");
-        });
-        assert!(!crate::upgrade::portal_adapter_enabled(adapter));
+        assert!(crate::upgrade::portal_adapter_enabled(adapter));
+        assert_eq!(
+            crate::upgrade::readiness()["yarnBerry"]["state"],
+            "approval_available"
+        );
+        direct_linux_node_production_actions(adapter, "yarn-berry", "yarn.lock");
     }
     #[test]
-    #[ignore = "explicit Berry action qualification; captured local scope only, no network or runtime probe"]
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     fn berry_action_scope_local_no_probe() {
         use crate::{
@@ -1455,19 +1445,14 @@ mod tests {
             report.project = Some(binding);
             let (scan_id, _) = approval::store_report(&store, report.clone()).unwrap();
             let request = json!({"action":"upgrade_draft","project_id":"synthetic","branch":"main","scan_id":scan_id,"adapter":Adapter::YarnBerry,"selections":[{"id":"dependencies:is-number","target":"7.0.0"}]});
-            assert!(perform(&store, serde_json::from_value(request.clone()).unwrap()).is_err());
-            crate::upgrade::with_berry_action_qualification(|| {
-                let view =
-                    crate::upgrade::portal_flow::report_scope(&store, &scan_id, &report, true)
-                        .unwrap();
-                assert_eq!(view["adapter"], "yarnBerry");
-                assert_eq!(view["eligible"], qualified);
-                assert_eq!(
-                    perform(&store, serde_json::from_value(request.clone()).unwrap()).is_ok(),
-                    qualified
-                );
-            });
-            assert!(!crate::upgrade::portal_adapter_enabled(Adapter::YarnBerry));
+            let view =
+                crate::upgrade::portal_flow::report_scope(&store, &scan_id, &report, true).unwrap();
+            assert_eq!(view["adapter"], "yarnBerry");
+            assert_eq!(view["eligible"], qualified);
+            assert_eq!(
+                perform(&store, serde_json::from_value(request).unwrap()).is_ok(),
+                qualified
+            );
             assert!(
                 repository::git(&repo, &["status", "--porcelain"])
                     .unwrap()
@@ -1566,13 +1551,13 @@ mod tests {
         let store = Store::new(&d.path().join("state")).unwrap();
         let readiness = perform(&store, Action::UpgradeReadiness).unwrap();
         assert_eq!(readiness["npm"]["state"], "approval_available");
-        for name in ["pnpm", "yarn", "bun"] {
+        for name in ["pnpm", "yarn", "yarnBerry", "bun"] {
             assert_eq!(
                 readiness[name]["state"] == "approval_available",
                 cfg!(all(target_os = "linux", target_arch = "x86_64"))
             );
         }
-        for name in ["composer", "nuget", "yarnBerry"] {
+        for name in ["composer", "nuget"] {
             assert_ne!(readiness[name]["state"], "approval_available");
         }
         for adapter in [
@@ -1598,6 +1583,7 @@ mod tests {
                     adapter,
                     crate::upgrade::Adapter::PnpmV9
                         | crate::upgrade::Adapter::YarnClassic
+                        | crate::upgrade::Adapter::YarnBerry
                         | crate::upgrade::Adapter::BunText
                 )
             {

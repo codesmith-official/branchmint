@@ -571,7 +571,9 @@ impl OwnedProofs {
     }
     fn authenticated_direct_only(intent: &Intent) -> Result<Self> {
         if intent.target.adapter == Adapter::YarnBerry {
-            return Err("Production Berry source archive retrieval remains unqualified".into());
+            return Err(
+                "Berry requires the separate independently verified archive-bound route".into(),
+            );
         }
         if intent.public_versions.len() > 40 {
             return Err("Initial exact-pin public proof budget is at most 40 versions".into());
@@ -1513,17 +1515,9 @@ fn resolve_with(
         if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
             return Err("Direct Berry native route remains unsupported on this platform".into());
         }
-        // Source-controlled release gate also holds at the resolver boundary.
-        // Only the explicitly requested test binary can qualify the dormant route.
+        // This source-controlled release gate also holds at the resolver boundary.
         if !super::adapter_enabled(Adapter::YarnBerry) {
-            #[cfg(not(test))]
-            return Err(
-                "Direct Berry remains report-only until production qualification passes".into(),
-            );
-            #[cfg(test)]
-            if env::var("BRANCHMINT_APPROVED_DIRECT_LINUX_PORTAL_TEST").as_deref() != Ok("1") {
-                return Err("Explicit direct Berry qualification required".into());
-            }
+            return Err("Direct Berry remains report-only on this platform".into());
         }
         Some(direct_berry_scope(plan, &m, &l)?)
     } else {

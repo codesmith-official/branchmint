@@ -40,7 +40,7 @@ Public Alpha.9 retains the explicit locally reviewed npm registry lane introduce
 | npm | npm install --package-lock-only | npm ci | public Alpha.8 native local registry path |
 | pnpm v9 | pnpm update --save-exact --lockfile-only --ignore-scripts --ignore-pnpmfile name@version | pnpm install --frozen-lockfile | Alpha.9 Linux x64 only, exact committed v9 pin (tested 9.15.9) |
 | Yarn Classic | yarn upgrade --exact --ignore-scripts --non-interactive --no-default-rc name@version | yarn install --frozen-lockfile | Alpha.9 Linux x64 only, exact 1.22.22 |
-| Yarn Berry | yarn up --exact --mode=skip-build name@version | yarn install --immutable --immutable-cache --mode=skip-build | exact direct fixture passed; generalized qualification pending, report-only |
+| Yarn Berry | yarn up --exact --mode=skip-build name@version | yarn install --immutable --immutable-cache --mode=skip-build | Alpha.10 candidate Linux x64, exact 4.19.0 metadata v10/cacheKey10c0 direct stable unscoped public leaves; public Alpha.9 report-only |
 | Bun text lock | bun update --exact --lockfile-only --ignore-scripts name@version | bun install --frozen-lockfile | Alpha.9 Linux x64 only, exact 1.5.0 text lock v2 |
 | Composer | composer update exact selected names --no-install --no-plugins --no-scripts | composer install --prefer-dist --no-plugins --no-scripts; validate and check-platform-reqs --lock | native fixture passed; production gate remains disabled |
 | NuGet | dotnet restore | dotnet restore --locked-mode | synthetic restore passed; package signature/revocation evidence unresolved, report-only |
