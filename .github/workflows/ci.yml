@@ -20,6 +20,10 @@ on:
         description: "Opt-in public main only: GitHub build provenance for exact staged files, not OS signing"
         type: boolean
         default: false
+      composer_qualification:
+        description: "One reviewed public Ubuntu direct Composer native HTTP qualification only; no artifacts"
+        type: boolean
+        default: false
       native_qualification_no_upload:
         description: "Public staging only: run four native package qualification jobs, no artifact upload, assembly, or attestation"
         type: boolean
@@ -29,7 +33,7 @@ permissions:
 jobs:
   unit:
     # Avoid duplicate staging push builds competing with the one explicit full proof run.
-    if: ${{ !(github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha11-candidate') && (github.event_name != 'workflow_dispatch' || !inputs.native_qualification_no_upload || (github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha11-candidate' && !inputs.live_fixture && !inputs.pilot_package && !inputs.universal_package && !inputs.attest_public_universal)) }}
+    if: ${{ !inputs.composer_qualification && !(github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/composer-local-candidate') && !(github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha11-candidate') && (github.event_name != 'workflow_dispatch' || !inputs.native_qualification_no_upload || (github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha11-candidate' && !inputs.live_fixture && !inputs.pilot_package && !inputs.universal_package && !inputs.attest_public_universal)) }}
     strategy:
       fail-fast: false
       matrix:
@@ -85,7 +89,7 @@ jobs:
         if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.pilot_package || inputs.universal_package)) || (github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload)
         run: python scripts/build-pilot.py
       - name: Record exact build source and artifact inventory for universal assembly
-        if: github.event_name == 'workflow_dispatch' && !inputs.native_qualification_no_upload && inputs.universal_package
+        if: github.event_name == 'workflow_dispatch' && !inputs.composer_qualification && !inputs.native_qualification_no_upload && inputs.universal_package
         run: python scripts/ci-universal.py receipt --directory dist/ci-pilot --platform ${{ matrix.platform }} --commit ${{ github.sha }} --run-id ${{ github.run_id }} --attempt ${{ github.run_attempt }} --repository-id ${{ github.repository_id }}
       - name: Record no-upload qualification package digests
         if: github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload
@@ -100,7 +104,7 @@ jobs:
           retention-days: 7
 
   universal:
-    if: github.event_name == 'workflow_dispatch' && !inputs.native_qualification_no_upload && inputs.universal_package
+    if: github.event_name == 'workflow_dispatch' && !inputs.composer_qualification && !inputs.native_qualification_no_upload && inputs.universal_package
     needs: unit
     # Standard Intel macOS hosted runner avoids the constrained ARM64 assembly queue.
     # Apple's own lipo combines and verifies the exact Intel + ARM64 thin binaries.
@@ -138,7 +142,7 @@ jobs:
           retention-days: 7
 
   attest-public-universal:
-    if: github.event_name == 'workflow_dispatch' && !inputs.native_qualification_no_upload && inputs.universal_package && inputs.attest_public_universal && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && !inputs.composer_qualification && !inputs.native_qualification_no_upload && inputs.universal_package && inputs.attest_public_universal && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/main'
     needs: universal
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -180,7 +184,7 @@ jobs:
           create-storage-record: false
 
   integration:
-    if: github.event_name == 'workflow_dispatch' && !inputs.native_qualification_no_upload && inputs.live_fixture && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && (github.ref == 'refs/heads/release/alpha11-candidate' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && !inputs.composer_qualification && !inputs.native_qualification_no_upload && inputs.live_fixture && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && (github.ref == 'refs/heads/release/alpha11-candidate' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -410,3 +414,80 @@ jobs:
           http_log="$RUNNER_TEMP/bm-qualified-berry/http.log"
           node native/yarn-berry-portal-smoke.mjs | tee "$http_log"
           grep -F 'DIRECT_LINUX_YARN_BERRY_AUTHENTICATED_HTTP_APPLY_OK' "$http_log"
+
+  composer-native-qualification:
+    # Existing CI workflow exists on default; dispatch exact nondefault ref only.
+    # No push/PR test execution, no retries, no upload/package/attestation jobs.
+    if: github.event_name == 'workflow_dispatch' && inputs.composer_qualification && !inputs.live_fixture && !inputs.pilot_package && !inputs.universal_package && !inputs.attest_public_universal && !inputs.native_qualification_no_upload && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/composer-local-candidate' && github.run_attempt == '1'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - name: Verify canonical public SHA-1 repository and disposable host
+        run: |
+          python - <<'PY'
+          import os,re,subprocess
+          assert os.environ['GITHUB_REPOSITORY']=='codesmith-official/branchmint'
+          assert os.environ['GITHUB_REPOSITORY_ID']=='1509762258'
+          assert os.environ['GITHUB_REF']=='refs/heads/release/composer-local-candidate'
+          assert os.environ['GITHUB_EVENT_NAME']=='workflow_dispatch'
+          assert os.environ['GITHUB_RUN_ATTEMPT']=='1' and os.environ['RUNNER_OS']=='Linux' and os.environ['RUNNER_ARCH']=='X64'
+          assert re.fullmatch('[a-f0-9]{40}',os.environ['GITHUB_SHA'])
+          assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA']
+          assert subprocess.check_output(['git','rev-parse','--show-object-format'],text=True).strip()=='sha1'
+          assert subprocess.check_output(['uname','-m'],text=True).strip()=='x86_64'
+          print('Exact reviewed public source SHA-1 and standard Linux x64 host verified')
+          PY
+      - name: Review preinstalled normal PHP ELF and explicit official modules
+        run: |
+          set -euo pipefail
+          test -f /usr/bin/php8.5 && test ! -L /usr/bin/php8.5
+          test -d /usr/lib/php/20250925 && test ! -L /usr/lib/php/20250925
+          dpkg-query -S /usr/bin/php8.5
+          sha256sum /usr/bin/php8.5
+          # Only installed distro-owned canonical dynamic extension files are used.
+          # Do not run `php -v`, source global ini or install arbitrary tools before signed review.
+          for module in ctype iconv phar mbstring curl zip dom simplexml xml xmlreader xmlwriter tokenizer fileinfo; do
+            file="/usr/lib/php/20250925/$module.so"
+            test -f "$file" && test ! -L "$file"
+            dpkg-query -S "$file"
+            sha256sum "$file"
+          done
+          dpkg-query -W php8.5-cli php8.5-common php8.5-curl php8.5-mbstring php8.5-xml php8.5-zip
+      - name: Obtain exact official Composer PHAR without invoking installer
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/branchmint-composer-normal-ci"
+          mkdir -m 700 "$root"
+          mkdir -m 700 "$root/downloads"
+          phar="$root/downloads/composer-2.11.4.phar"
+          expected=564e8ef1c09f08d3e3244b652e61379ee5153a8ea014debce0490ac9f81ec8de
+          if test -f /usr/local/bin/composer && test "$(sha256sum /usr/local/bin/composer | cut -d' ' -f1)" = "$expected"; then
+            cp /usr/local/bin/composer "$phar"
+          else
+            code="$(curl --noproxy '*' --proto '=https' --max-redirs 0 --fail --silent --show-error --compressed --connect-timeout 5 --max-time 30 --max-filesize 33554432 --output "$phar" --write-out '%{http_code}' https://getcomposer.org/download/2.11.4/composer.phar)"
+            test "$code" = 200
+          fi
+          chmod 600 "$phar"
+          test "$(sha256sum "$phar" | cut -d' ' -f1)" = "$expected"
+          test "$(sha256sum native/tests/fixtures/runtime-composer-2.11.4/synthetic-check.php | cut -d' ' -f1)" = '226873a9bf9ffa60826f349cecf94056e4c13592eed249ffe58d091cdd1c4eec'
+          echo "Official exact Composer 2.11.4 PHAR and pinned synthetic check verified"
+      - name: Fetch locked Rust build inputs and exact toolchain
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          cargo +1.100.1 fetch --locked --target x86_64-unknown-linux-gnu --manifest-path native/Cargo.toml
+      - name: Run one exact actual normal runtime + public HTTPS + HTTP apply and rollback fixture
+        env:
+          BRANCHMINT_APPROVED_SYNTHETIC_COMPOSER_TEST: '1'
+          BRANCHMINT_APPROVED_COMPOSER_BOUND_RUNTIME_TEST: '1'
+          BRANCHMINT_APPROVED_PUBLIC_COMPOSER_CI: '1'
+          CARGO_INCREMENTAL: '0'
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: |
+          set -euo pipefail
+          export BRANCHMINT_SYNTHETIC_COMPOSER_FIXTURE_ROOT="$RUNNER_TEMP/branchmint-composer-normal-ci"
+          cargo +1.100.1 test --locked --offline --manifest-path native/Cargo.toml --lib portal::composer_bound_native_http_live_public_ci -- --ignored --exact --nocapture --test-threads=1

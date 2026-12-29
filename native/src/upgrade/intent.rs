@@ -281,6 +281,25 @@ fn composer_rows<'a>(
     }
     Ok(rows)
 }
+pub(super) fn validate_composer_report_rows(
+    r: &scan::Report,
+    p: &project::Profile,
+    source: &Digests,
+) -> Result<()> {
+    let rows = composer_rows(r, p, source)?;
+    if rows.is_empty()
+        || rows.len() > 20
+        || rows
+            .iter()
+            .map(|row| row.name)
+            .collect::<BTreeSet<_>>()
+            .len()
+            != rows.len()
+    {
+        return Err("Unsupported or duplicate exact direct Composer report rows".into());
+    }
+    Ok(())
+}
 pub(super) fn derive(
     store: &Store,
     scan_id: &str,
@@ -290,7 +309,8 @@ pub(super) fn derive(
 ) -> Result<Intent> {
     let stored: StoredScan = store.get(SCANS, scan_id)?;
     let r = &stored.report;
-    if r.mode != "committed"
+    if stored.local_npm_preview_scan
+        || r.mode != "committed"
         || !r.coverage_warnings.is_empty()
         || r.scope.dirty
         || r.scope.checked_out.as_deref() != Some(r.scope.branch.as_str())
@@ -403,7 +423,7 @@ pub fn record_intent(
     let id = store.put(UPGRADE_INTENTS, &plan)?;
     Ok((id, plan))
 }
-pub(super) fn fresh(store: &Store, id: &str, check_time: bool) -> Result<Intent> {
+pub(crate) fn fresh(store: &Store, id: &str, check_time: bool) -> Result<Intent> {
     let plan: Intent = store.get(UPGRADE_INTENTS, id)?;
     if plan.schema != SCHEMA
         || plan.created_at_ms > plan.expires_at_ms
@@ -772,6 +792,8 @@ mod tests {
             bundle_root: None,
             bundle_sha256: None,
             bundle_files: 0,
+            #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+            composer_runtime: None,
         };
         let fp = synthetic.fingerprint().unwrap();
         assert!(confirm_runtime_identity(&synthetic, &fp, "no").is_err());

@@ -27,7 +27,9 @@ use std::{
 };
 use wait_timeout::ChildExt;
 #[cfg(test)]
-mod composer_fixture;
+pub(crate) mod composer_fixture;
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+pub(crate) mod composer_runtime_linux;
 
 const IO_LIMIT: usize = 2 * 1024 * 1024;
 const REGISTRY: &str = "https://registry.npmjs.org/";
@@ -51,9 +53,18 @@ pub struct RuntimeIdentity {
     pub bundle_root: Option<PathBuf>,
     pub bundle_sha256: Option<String>,
     pub bundle_files: usize,
+    // Dormant typed local Composer identity; absent fields preserve old Node
+    // serialization/fingerprint and no production capability is enabled.
+    #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub composer_runtime: Option<composer_runtime_linux::RuntimeProfileIdentity>,
 }
 impl RuntimeIdentity {
     pub fn fingerprint(&self) -> Result<String> {
+        #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+        if self.composer_runtime.is_some() && self.adapter != Adapter::ComposerRoot {
+            return Err("Composer runtime identity cannot qualify another adapter".into());
+        }
         Ok(crate::scan::hash(&serde_json::to_vec(self)?))
     }
 }
@@ -840,6 +851,8 @@ impl Runtime {
             bundle_root,
             bundle_sha256,
             bundle_files,
+            #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+            composer_runtime: None,
         })
     }
     fn fingerprint(&self) -> Result<String> {
@@ -1401,10 +1414,16 @@ fn regular_bytes(path: &Path) -> Result<Vec<u8>> {
 /// until runtime validation and cross-platform acceptance are complete.
 /// Inspect paths/hashes only. Never runs the manager, its version command,
 /// network, scripts or bootstrap. Bind this exact identity to local consent.
-pub(super) fn preview_for_intent(plan: &Intent) -> Result<RuntimeIdentity> {
+pub(crate) fn preview_for_intent(plan: &Intent) -> Result<RuntimeIdentity> {
     let (scope, m, l) = snapshot(&plan.scope.repo, &plan.scope.branch, &plan.target)?;
     if scope != plan.scope || pair(&m, &l) != plan.source {
         return Err("Runtime preview source changed".into());
+    }
+    #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+    if plan.target.adapter == Adapter::ComposerRoot
+        && composer_runtime_linux::bound_fixture_active()
+    {
+        return composer_runtime_linux::preview_bound_identity(plan);
     }
     Runtime::discover(plan, &m)?.identity()
 }
@@ -1498,6 +1517,31 @@ pub(super) fn interrupt_pnpm_portal_application_fixture(
         .interrupt_for_fixture();
     super::transaction::apply_candidate(store, receipt_id, &c.candidate(), &q, confirmation)
 }
+/// Test-only interruption, using the exact already persisted local Composer candidate.
+#[cfg(test)]
+pub(super) fn interrupt_composer_portal_application_fixture(
+    store: &Store,
+    candidate_id: &str,
+    receipt_id: &str,
+    confirmation: &str,
+) -> Result<()> {
+    if !composer_fixture::approved() {
+        return Err("Exact approved Composer fixture only".into());
+    }
+    let mut c = open_prepared(store, candidate_id)?;
+    if c.review.target.adapter != Adapter::ComposerRoot {
+        return Err("Exact local Composer candidate required".into());
+    }
+    let q = c
+        .qualification
+        .take()
+        .ok_or("Missing real Composer fixture qualification")?
+        .interrupt_for_fixture();
+    if q.archive_proof_digest().is_some() {
+        return Err("Expected distinct local Composer mode".into());
+    }
+    super::transaction::apply_candidate(store, receipt_id, &c.candidate(), &q, confirmation)
+}
 fn resolve_with(
     store: &Store,
     prepare_receipt_id: &str,
@@ -1505,6 +1549,11 @@ fn resolve_with(
 ) -> Result<ResolvedCandidate> {
     let consumed = intent::consume_prepare(store, prepare_receipt_id)?;
     let plan = &consumed.intent;
+    // Defense in depth: even internal direct resolver callers cannot activate
+    // Composer before independently reviewed production source qualification.
+    if plan.target.adapter == Adapter::ComposerRoot && matches!(routing, ResolveRouting::Direct) {
+        return Err("Composer direct source remains report-only; separate local trust qualification required".into());
+    }
     let (scope, m, l) = snapshot(&plan.scope.repo, &plan.scope.branch, &plan.target)?;
     if scope != plan.scope || pair(&m, &l) != plan.source {
         return Err("Prepared source changed".into());

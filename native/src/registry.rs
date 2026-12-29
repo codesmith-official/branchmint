@@ -516,7 +516,7 @@ impl PackagistRegistry {
         parse_packagist(&bytes, name).ok_or("Invalid Packagist metadata")
     }
 }
-fn packagist_url(name: &str) -> Option<url::Url> {
+pub(crate) fn packagist_url(name: &str) -> Option<url::Url> {
     if !crate::composer::package_name(name) {
         return None;
     }

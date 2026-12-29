@@ -1082,3 +1082,9 @@ pub(crate) mod tests {
         assert!(committed_root(&scope, &d).is_err());
     }
 }
+
+#[cfg(test)]
+pub(crate) mod local_profile;
+
+#[cfg(test)]
+pub(crate) mod local_source_provider;

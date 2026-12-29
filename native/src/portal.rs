@@ -30,6 +30,8 @@ struct Portal {
     origin: String,
     host: String,
     assets: PathBuf,
+    #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+    composer_bound_fixture: Option<bool>, // host-owned fixture mode; true injects interruption
 }
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -187,6 +189,28 @@ enum Action {
         worktree: PathBuf,
         confirmation: String,
     },
+    #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+    UpgradeComposerSourceReview {
+        project_id: String,
+        branch: String,
+        intent_id: String,
+        runtime_fingerprint: String,
+    },
+    #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+    UpgradeComposerSourceFetch {
+        project_id: String,
+        branch: String,
+        intent_id: String,
+        review_id: String,
+        confirmation: String,
+    },
+    #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+    UpgradeComposerSourceStatus {
+        project_id: String,
+        branch: String,
+        intent_id: String,
+        review_id: String,
+    },
     UpgradeReadiness,
     UpgradeOperationStatus {
         project_id: String,
@@ -218,6 +242,10 @@ enum Action {
         runtime_fingerprint: String,
         runtime_confirmation: String,
         trusted_checks_confirmation: Option<String>,
+        #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+        source_preview_id: Option<String>,
+        #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+        source_confirmation: Option<String>,
     },
     UpgradeIntentStatus {
         project_id: String,
@@ -366,17 +394,29 @@ fn report_view(store: &Store, latest: project::LatestReport) -> Result<Value> {
         &latest.stored.report,
         !latest.stale && !latest.working_tree_dirty && latest.complete,
     );
+    let composer_upgrade_scope = crate::upgrade::portal_flow::composer_report_scope(
+        store,
+        &latest.scan_id,
+        &latest.stored.report,
+        !latest.stale && !latest.working_tree_dirty,
+    );
     let availability = approval::local_availability(
         store,
         &latest.stored,
         !latest.stale && !latest.working_tree_dirty,
     );
     Ok(
-        json!({"localNpmAvailability":availability,"scanId":latest.scan_id,"stored":latest.stored,"stale":latest.stale,"workingTreeDirty":latest.working_tree_dirty,"complete":latest.complete,"ignored":ignored,"upgradeReadiness":crate::upgrade::readiness(),"upgradeScope":upgrade_scope}),
+        json!({"localNpmAvailability":availability,"scanId":latest.scan_id,"stored":latest.stored,"stale":latest.stale,"workingTreeDirty":latest.working_tree_dirty,"complete":latest.complete,"ignored":ignored,"upgradeReadiness":crate::upgrade::readiness(),"upgradeScope":upgrade_scope,"composerUpgradeScope":composer_upgrade_scope}),
     )
 }
 fn perform(store: &Store, request: Action) -> Result<Value> {
     match request {
+        #[cfg(all(test,target_os="linux",target_arch="x86_64"))]
+        Action::UpgradeComposerSourceReview{project_id,branch,intent_id,runtime_fingerprint}=>crate::upgrade::runner::composer_runtime_linux::with_bound_runtime_fixture(||crate::composer_update::local_source_provider::portal_review(store,&project_id,&branch,&intent_id,&runtime_fingerprint)),
+        #[cfg(all(test,target_os="linux",target_arch="x86_64"))]
+        Action::UpgradeComposerSourceFetch{project_id,branch,intent_id,review_id,confirmation}=>crate::upgrade::runner::composer_runtime_linux::with_bound_runtime_fixture(||crate::composer_update::local_source_provider::tests::portal_fetch_captured(store,&project_id,&branch,&intent_id,&review_id,&confirmation)),
+        #[cfg(all(test,target_os="linux",target_arch="x86_64"))]
+        Action::UpgradeComposerSourceStatus{project_id,branch,intent_id,review_id}=>crate::upgrade::runner::composer_runtime_linux::with_bound_runtime_fixture(||crate::composer_update::local_source_provider::portal_status(store,&project_id,&branch,&intent_id,&review_id)),
         Action::UpgradeReadiness => Ok(crate::upgrade::readiness()),
         Action::UpgradeOperationStatus { project_id, branch } => {
             crate::upgrade::portal_flow::operation_status(store, &project_id, &branch)
@@ -454,7 +494,14 @@ fn perform(store: &Store, request: Action) -> Result<Value> {
             runtime_fingerprint,
             runtime_confirmation,
             trusted_checks_confirmation,
-        } => crate::upgrade::portal_flow::prepare(
+            #[cfg(all(test,target_os="linux",target_arch="x86_64"))]
+            source_preview_id,
+            #[cfg(all(test,target_os="linux",target_arch="x86_64"))]
+            source_confirmation,
+        } => {
+            #[cfg(all(test,target_os="linux",target_arch="x86_64"))]
+            if source_preview_id.is_some()||source_confirmation.is_some(){return Err("Dormant fixture-only Composer source review".into());}
+            crate::upgrade::portal_flow::prepare(
             store,
             crate::upgrade::portal_flow::PrepareRequest {
                 project_id,
@@ -465,7 +512,7 @@ fn perform(store: &Store, request: Action) -> Result<Value> {
                 runtime_confirmation,
                 trusted_checks_confirmation,
             },
-        ),
+        )},
         Action::UpgradeIntentStatus {
             project_id,
             branch,
@@ -1138,10 +1185,94 @@ async fn gate(State(p): State<Arc<Portal>>, request: Request, next: Next) -> Res
     security_headers(&mut r);
     r
 }
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+fn perform_composer_bound_fixture(
+    store: &Store,
+    request: Action,
+    interrupt: bool,
+) -> Result<Value> {
+    use crate::upgrade::portal_flow as flow;
+    match request {
+        Action::UpgradeComposerSourceFetch {
+            project_id,
+            branch,
+            intent_id,
+            review_id,
+            confirmation,
+        } if crate::composer_update::local_source_provider::ci_guard().is_ok() => {
+            crate::upgrade::runner::composer_runtime_linux::with_bound_runtime_fixture(|| {
+                crate::composer_update::local_source_provider::tests::portal_fetch_direct_ci(
+                    store,
+                    &project_id,
+                    &branch,
+                    &intent_id,
+                    &review_id,
+                    &confirmation,
+                )
+            })
+        }
+        Action::UpgradePrepare {
+            project_id,
+            branch,
+            intent_id,
+            confirmation,
+            runtime_fingerprint,
+            runtime_confirmation,
+            trusted_checks_confirmation,
+            source_preview_id,
+            source_confirmation,
+        } => flow::fixture_bound_prepare(
+            store,
+            flow::PrepareRequest {
+                project_id,
+                branch,
+                intent_id,
+                confirmation,
+                runtime_fingerprint,
+                runtime_confirmation,
+                trusted_checks_confirmation,
+            },
+            source_preview_id
+                .as_deref()
+                .ok_or("Signed source preview required")?,
+            source_confirmation
+                .as_deref()
+                .ok_or("Explicit source consent required")?,
+        ),
+        Action::UpgradeCandidateApprove {
+            project_id,
+            branch,
+            candidate_id,
+            confirmation,
+        } => flow::fixture_bound_approve(store, &project_id, &branch, &candidate_id, &confirmation),
+        Action::UpgradeApply {
+            project_id,
+            branch,
+            candidate_id,
+            receipt_id,
+            confirmation,
+        } => flow::fixture_bound_apply(
+            store,
+            &project_id,
+            &branch,
+            &candidate_id,
+            &receipt_id,
+            &confirmation,
+            interrupt,
+        ),
+        other => perform(store, other),
+    }
+}
 async fn action(State(p): State<Arc<Portal>>, Json(request): Json<Action>) -> Response {
     // These local operations may encounter untrusted process/registry or OS
     // errors. Return only a bounded action-specific category, never raw output.
     let alt_error = match &request {
+        #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+        Action::UpgradeComposerSourceReview { .. }
+        | Action::UpgradeComposerSourceFetch { .. }
+        | Action::UpgradeComposerSourceStatus { .. } => Some(
+            "Composer source review rejected. Check signed intent and source status; never retry a consumed request.",
+        ),
         Action::UpgradeDraft { .. } | Action::UpgradeRuntimePreview { .. } => Some(
             "Upgrade unavailable: manager qualification, selected branch, fresh report or runtime identity must be reviewed.",
         ),
@@ -1169,7 +1300,17 @@ async fn action(State(p): State<Arc<Portal>>, Json(request): Json<Action>) -> Re
         _ => None,
     };
     let store = p.store.clone();
-    match tokio::task::spawn_blocking(move || perform(&store, request)).await {
+    #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+    let fixture = p.composer_bound_fixture;
+    match tokio::task::spawn_blocking(move || {
+        #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+        if let Some(interrupt) = fixture {
+            return perform_composer_bound_fixture(&store, request, interrupt);
+        }
+        perform(&store, request)
+    })
+    .await
+    {
         Ok(Ok(value)) => (StatusCode::OK, Json(json!({"data":value}))).into_response(),
         Ok(Err(e)) => {
             let message = alt_error
@@ -1264,6 +1405,8 @@ async fn bind_portal(
             origin,
             host,
             assets,
+            #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+            composer_bound_fixture: None,
         }),
     ))
 }
@@ -1725,6 +1868,8 @@ mod tests {
             origin: "http://127.0.0.1:43123".into(),
             host: "127.0.0.1:43123".into(),
             assets: tmp.path().into(),
+            #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+            composer_bound_fixture: None,
         };
         let mut h = HeaderMap::new();
         h.insert(
@@ -1750,4 +1895,185 @@ mod tests {
         assert!(!allowed_request(&p, &h, true));
         assert!(!allowed_request(&p, &h, false));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn composer_local_proof_cannot_be_supplied_by_browser() {
+    let body = json!({"action":"upgrade_prepare","project_id":"fixture","branch":"main","intent_id":"fixture",
+      "confirmation":"fixture","runtime_fingerprint":"fixture","runtime_confirmation":"fixture","trusted_checks_confirmation":null});
+    assert!(serde_json::from_value::<Action>(body.clone()).is_ok());
+    for field in [
+        "local_composer_proof",
+        "localComposerProof",
+        "profile_id",
+        "profileId",
+        "archive_proof_digest",
+        "evidence_id",
+    ] {
+        let mut forged = body.clone();
+        forged[field] = json!("untrusted browser proof");
+        assert!(serde_json::from_value::<Action>(forged).is_err());
+    }
+    let d = tempfile::tempdir().unwrap();
+    let store = Store::new(&d.path().join("state")).unwrap();
+    assert_eq!(
+        perform(&store, Action::UpgradeReadiness).unwrap()["composer"]["state"],
+        "report_only"
+    );
+    let error = perform(
+        &store,
+        Action::UpgradeDraft {
+            project_id: "fixture".into(),
+            branch: "main".into(),
+            scan_id: "missing".into(),
+            adapter: crate::upgrade::Adapter::ComposerRoot,
+            selections: vec![],
+        },
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("report-only"));
+}
+
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "approved synthetic captured source portal fixture, loopback only"]
+async fn composer_bound_source_http_auth_review_fetch_status() {
+    let (t, store, intent_id, fingerprint) =
+        crate::composer_update::local_source_provider::tests::bound_fixture_setup();
+    let assets = t.path().join("assets");
+    fs::create_dir(&assets).unwrap();
+    fs::write(assets.join("index.html"), b"synthetic").unwrap();
+    let (listener, p) = bind_portal(store, &assets).await.unwrap();
+    let host = p.host.clone();
+    let origin = p.origin.clone();
+    let bearer = p.token.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, router(p)).await.unwrap() });
+    tokio::task::spawn_blocking(move||{
+        let agent=ureq::Agent::config_builder().proxy(None).http_status_as_error(false).timeout_global(Some(std::time::Duration::from_secs(180))).build().new_agent();
+        let call=|body:Value,auth:bool|{
+            let mut req=agent.post(format!("{origin}/api/action")).header("host",&host).header("origin",&origin).header("content-type","application/json");
+            if auth{req=req.header("authorization",format!("Bearer {bearer}"));}
+            let mut res=req.send(serde_json::to_vec(&body).unwrap()).unwrap();
+            let status=res.status().as_u16();let raw=res.body_mut().read_to_string().unwrap();let parsed=serde_json::from_str::<Value>(&raw).unwrap_or_else(|_|{assert_ne!(status,200);Value::Null});(status,parsed)
+        };
+        let review=json!({"action":"upgrade_composer_source_review","project_id":"psrfixture","branch":"main","intent_id":intent_id,"runtime_fingerprint":fingerprint});
+        assert_eq!(call(review.clone(),false).0,403);
+        let mut bad=review.clone();bad["source_url"]=json!("https://unapproved.invalid/");assert_ne!(call(bad,true).0,200);
+        let (status,v)=call(review,true);assert_eq!(status,200,"{v}");let r=&v["data"];
+        let rid=r["reviewId"].as_str().unwrap();let phrase=r["lookupConfirmation"].as_str().unwrap();assert_eq!(r["packages"].as_array().unwrap().len(),3);
+        let mut fetch=json!({"action":"upgrade_composer_source_fetch","project_id":"psrfixture","branch":"main","intent_id":intent_id,"review_id":rid,"confirmation":"YES"});
+        assert_eq!(call(fetch.clone(),true).0,400);fetch["confirmation"]=json!(phrase);
+        let (status,v)=call(fetch.clone(),true);assert_eq!(status,200,"{v}");assert_eq!(v["data"]["assets"].as_array().unwrap().len(),3);assert_eq!(call(fetch,true).0,400);
+        let (status,reopened)=call(json!({"action":"upgrade_composer_source_status","project_id":"psrfixture","branch":"main","intent_id":intent_id,"review_id":rid}),true);assert_eq!(status,200,"{reopened}");assert_eq!(reopened,v);
+        println!("PASS actual authenticated HTTP review/fetch/status, no bearer forbidden, unknown URL rejected, exact phrase/replay guard and signed persisted preview readback; captured source only");
+    }).await.unwrap();
+    server.abort();
+}
+
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+async fn exercise_composer_bound_native_http(interrupt: bool) {
+    let (t, store, intent_id, fingerprint) =
+        crate::composer_update::local_source_provider::tests::bound_fixture_setup();
+    let project = t.path().join("project");
+    let old_manifest = fs::read(project.join("composer.json")).unwrap();
+    let old_lock = fs::read(project.join("composer.lock")).unwrap();
+    let other = fs::read(project.join("unrelated.txt")).unwrap();
+    let assets = t.path().join("assets");
+    fs::create_dir(&assets).unwrap();
+    fs::write(assets.join("index.html"), b"synthetic").unwrap();
+    let (listener, mut p) = bind_portal(store.clone(), &assets).await.unwrap();
+    Arc::get_mut(&mut p).unwrap().composer_bound_fixture = Some(interrupt);
+    let host = p.host.clone();
+    let origin = p.origin.clone();
+    let bearer = p.token.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, router(p)).await.unwrap() });
+    let repo = project.clone();
+    let old_m = old_manifest.clone();
+    let old_l = old_lock.clone();
+    let unchanged = other.clone();
+    let (candidate_id,receipt_id)=tokio::task::spawn_blocking(move||{
+        let agent=ureq::Agent::config_builder().proxy(None).http_status_as_error(false).timeout_global(Some(std::time::Duration::from_secs(180))).build().new_agent();
+        let call=|body:Value|{
+            let mut res=agent.post(format!("{origin}/api/action")).header("host",&host).header("origin",&origin).header("content-type","application/json").header("authorization",format!("Bearer {bearer}")).send(serde_json::to_vec(&body).unwrap()).unwrap();
+            let status=res.status().as_u16();let raw=res.body_mut().read_to_string().unwrap();let parsed=serde_json::from_str::<Value>(&raw).unwrap_or_else(|_|{assert_ne!(status,200);Value::Null});(status,parsed)
+        };
+        let read=|body:Value|{let (code,data)=call(body);assert_eq!(code,200,"{data}");data["data"].clone()};
+        let r=read(json!({"action":"upgrade_composer_source_review","project_id":"psrfixture","branch":"main","intent_id":intent_id,"runtime_fingerprint":fingerprint}));
+        let s=read(json!({"action":"upgrade_composer_source_fetch","project_id":"psrfixture","branch":"main","intent_id":intent_id,"review_id":r["reviewId"],"confirmation":r["lookupConfirmation"]}));
+        assert_eq!(s["transport"],if crate::composer_update::local_source_provider::ci_guard().is_ok(){"direct-public-https-v1"}else{"captured-public-fixture-v1"});
+        let mut prepare=json!({"action":"upgrade_prepare","project_id":"psrfixture","branch":"main","intent_id":intent_id,"confirmation":format!("PREPARE UPGRADES {}",&intent_id[..12]),"runtime_fingerprint":fingerprint,"runtime_confirmation":format!("TRUST RUNTIME {}",&fingerprint[..12]),"trusted_checks_confirmation":format!("RUN TRUSTED CHECKS {}",&intent_id[..12]),"source_preview_id":s["previewId"],"source_confirmation":"YES"});
+        assert_eq!(call(prepare.clone()).0,400);assert_eq!(read(json!({"action":"upgrade_intent_status","project_id":"psrfixture","branch":"main","intent_id":intent_id}))["status"],"not_started");
+        prepare["source_confirmation"]=s["sourceConfirmation"].clone();
+        let c=read(prepare.clone());assert_eq!(c["status"],"validated");assert_eq!(c["canApprove"],false);let candidate=c["candidateId"].as_str().unwrap().to_owned();let validation=c["validationId"].as_str().unwrap().to_owned();
+        assert_eq!(call(prepare).0,400);assert_eq!(fs::read(repo.join("composer.json")).unwrap(),old_m);assert_eq!(fs::read(repo.join("composer.lock")).unwrap(),old_l);assert_eq!(fs::read(repo.join("unrelated.txt")).unwrap(),unchanged);
+        let reopened=read(json!({"action":"upgrade_reopen","project_id":"psrfixture","branch":"main","candidate_id":candidate}));assert_eq!(reopened["candidateId"],candidate);
+        let mut approve=json!({"action":"upgrade_candidate_approve","project_id":"psrfixture","branch":"main","candidate_id":candidate,"confirmation":"YES"});assert_eq!(call(approve.clone()).0,400);approve["confirmation"]=json!(format!("APPROVE CANDIDATE {}",&validation[..12]));let receipt=read(approve.clone())["receiptId"].as_str().unwrap().to_owned();assert_eq!(call(approve).0,400);
+        let mut apply=json!({"action":"upgrade_apply","project_id":"psrfixture","branch":"main","candidate_id":candidate,"receipt_id":receipt,"confirmation":"YES"});assert_eq!(call(apply.clone()).0,400);apply["confirmation"]=json!(format!("APPLY CANDIDATE {}",&receipt[..12]));
+        if interrupt{assert_eq!(call(apply.clone()).0,400);assert_ne!(fs::read(repo.join("composer.json")).unwrap(),old_m);assert_eq!(fs::read(repo.join("composer.lock")).unwrap(),old_l);let op=read(json!({"action":"upgrade_operation_status","project_id":"psrfixture","branch":"main"}));assert_eq!(op["status"],"recovery_required");assert_eq!(op["recoveryAvailable"],true);}else{assert_eq!(read(apply.clone())["status"],"applied_local");assert_ne!(fs::read(repo.join("composer.json")).unwrap(),old_m);assert_ne!(fs::read(repo.join("composer.lock")).unwrap(),old_l);let m:Value=serde_json::from_slice(&fs::read(repo.join("composer.json")).unwrap()).unwrap();assert_eq!(m["require"]["psr/log"],"3.0.2");assert_eq!(m["require"]["psr/container"],"2.0.2");}
+        assert_eq!(call(apply).0,400);assert_eq!(fs::read(repo.join("unrelated.txt")).unwrap(),unchanged);(candidate,receipt)
+    }).await.unwrap();
+    server.abort();
+    let _ = server.await;
+    if interrupt {
+        // Fresh server/token/Store, no bound runtime fixture mode: recovery uses
+        // signed historical observation and source reference, not live PHP/registry.
+        let restarted = Store::new(&t.path().join("state")).unwrap();
+        let (listener, p) = bind_portal(restarted, &assets).await.unwrap();
+        let host = p.host.clone();
+        let origin = p.origin.clone();
+        let bearer = p.token.clone();
+        let server = tokio::spawn(async move { axum::serve(listener, router(p)).await.unwrap() });
+        tokio::task::spawn_blocking(move||{
+            let agent=ureq::Agent::config_builder().proxy(None).http_status_as_error(false).timeout_global(Some(std::time::Duration::from_secs(60))).build().new_agent();
+            let call=|body:Value|{let mut res=agent.post(format!("{origin}/api/action")).header("host",&host).header("origin",&origin).header("content-type","application/json").header("authorization",format!("Bearer {bearer}")).send(serde_json::to_vec(&body).unwrap()).unwrap();let status=res.status().as_u16();let raw=res.body_mut().read_to_string().unwrap();(status,serde_json::from_str::<Value>(&raw).unwrap_or(Value::Null))};
+            let mut recover=json!({"action":"upgrade_recover","project_id":"psrfixture","branch":"main","receipt_id":receipt_id,"confirmation":"YES"});assert_eq!(call(recover.clone()).0,400);recover["confirmation"]=json!(format!("RECOVER CANDIDATE {}",&receipt_id[..12]));let(code,result)=call(recover.clone());assert_eq!(code,200,"{result}");assert_eq!(result["data"]["status"],"recovered_local");assert_eq!(call(recover).0,400);let(code,op)=call(json!({"action":"upgrade_operation_status","project_id":"psrfixture","branch":"main"}));assert_eq!(code,200);assert_eq!(op["data"]["status"],"terminal");assert_eq!(op["data"]["candidateStatus"],"rolled_back");
+        }).await.unwrap();
+        server.abort();
+        let _ = server.await;
+        assert_eq!(
+            fs::read(project.join("composer.json")).unwrap(),
+            old_manifest
+        );
+        assert_eq!(fs::read(project.join("composer.lock")).unwrap(), old_lock);
+        assert!(
+            crate::repository::git(&project, &["status", "--porcelain"])
+                .unwrap()
+                .is_empty()
+        );
+    }
+    assert_eq!(fs::read(project.join("unrelated.txt")).unwrap(), other);
+    assert!(!candidate_id.is_empty());
+    println!(
+        "PASS actual authenticated HTTP source review/fetch, typed prepare native resolve/frozen/app, signed reopen/approve/apply{}; unrelated tracked file preserved",
+        if interrupt {
+            " interruption + fresh-server rollback"
+        } else {
+            ""
+        }
+    );
+}
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "exact approved captured public fixture + actual native runtime; loopback only"]
+async fn composer_bound_native_http_apply() {
+    exercise_composer_bound_native_http(false).await;
+}
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "exact approved captured public fixture + actual native runtime; loopback only"]
+async fn composer_bound_native_http_interrupted_recovery() {
+    exercise_composer_bound_native_http(true).await;
+}
+
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "one explicitly authorized canonical public Ubuntu direct HTTPS normal installed runtime qualification; never run outside exact CI"]
+async fn composer_bound_native_http_live_public_ci() {
+    crate::composer_update::local_source_provider::ci_guard().unwrap();
+    exercise_composer_bound_native_http(false).await;
+    exercise_composer_bound_native_http(true).await;
+    println!(
+        "PASS normal installed Ubuntu system-loader PHP8.5.4/Composer2.11.4 plus direct public exact Packagist/codeload source and actual HTTP native apply/recovery; dormant qualification only"
+    );
 }

@@ -44,6 +44,10 @@ impl Policy {
             adapter,
             Adapter::PnpmV9 | Adapter::YarnClassic | Adapter::YarnBerry | Adapter::BunText
         );
+        #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+        if matches!(self, Self::Fixture) && adapter == Adapter::ComposerRoot {
+            return super::runner::composer_fixture::approved();
+        }
         #[cfg(test)]
         if matches!(self, Self::Fixture)
             && adapter == Adapter::YarnBerry
@@ -92,6 +96,12 @@ impl Policy {
             Adapter::BunText => "1.5.0",
             #[cfg(test)]
             Adapter::YarnBerry if matches!(self, Self::Fixture) => "4.19.0",
+            #[cfg(test)]
+            Adapter::ComposerRoot
+                if matches!(self, Self::Fixture) && self.allowed(identity.adapter) =>
+            {
+                "2.11.4"
+            }
             _ => return Err("Unqualified manager".into()),
         };
         if matches!(self, Self::Production)
@@ -145,6 +155,74 @@ impl Policy {
 
 /// Read-only report-specific scope eligibility. No installed runtime probing,
 /// process-manager invocation, publisher lookup, or receipt creation.
+/// Separate Composer scope; Node upgradeScope retains its existing meaning.
+/// Platform-only rows may be unknown to the report but verified later natively.
+pub(crate) fn composer_report_scope(
+    store: &Store,
+    scan_id: &str,
+    report: &crate::scan::Report,
+    source_current: bool,
+) -> Option<Value> {
+    if report.composer_reports.is_empty() {
+        return None;
+    }
+    let mut value = json!({"eligible":false,"scopeValid":false,"adapter":"composerRoot","platform":std::env::consts::OS,"expectedVersion":"2.11.4","packageManager":null,"lockKind":null,"manifestPath":"composer.json","lockPath":"composer.lock","root":".","scanId":scan_id,"projectId":report.project.as_ref().map(|p|&p.id),"branch":report.scope.branch,"commit":report.scope.commit,"sourceDigests":null,"reason":"Fresh exact standalone clean committed Composer root report required"});
+    let result = (|| -> Result<crate::scan::Digests> {
+        let stored: crate::approval::StoredScan = store.get(state::SCANS, scan_id)?;
+        let age = crate::approval::now_ms()?
+            .checked_sub(stored.created_at_ms)
+            .ok_or("Report timestamp invalid")?;
+        if age > 30 * 60 * 1000 {
+            return Err("Report too old for exact source review".into());
+        }
+        if stored.report != *report
+            || stored.local_npm_preview_scan
+            || !source_current
+            || report.mode != "committed"
+            || report.scope.dirty
+            || report.scope.checked_out.as_deref() != Some(report.scope.branch.as_str())
+            || report.ecosystem != "composer"
+            || report.root_node
+            || !report.coverage_warnings.is_empty()
+            || !report.nested_npm_reports.is_empty()
+            || !report.nuget_reports.is_empty()
+        {
+            return Err("Standalone fresh Composer scope required".into());
+        }
+        let [group] = report.composer_reports.as_slice() else {
+            return Err("Exactly one root Composer group required".into());
+        };
+        if group.root != "." || group.ecosystem != "composer" {
+            return Err("Only standalone Composer root group supported".into());
+        }
+        let binding = report
+            .project
+            .as_ref()
+            .ok_or("Configured project required")?;
+        let (current, p, branch) = project::select(store, &binding.id, Some(&report.scope.branch))?;
+        if current != *binding || p.repo != report.scope.repo || branch != report.scope.branch {
+            return Err("Project registration changed".into());
+        }
+        let target = super::Target::for_adapter(Adapter::ComposerRoot);
+        let (scope, m, l) = super::snapshot(&report.scope.repo, &branch, &target)?;
+        let source = super::pair(&m, &l);
+        if scope != report.scope || group.source_digests.as_ref() != Some(&source) {
+            return Err("Current committed Composer pair differs".into());
+        }
+        intent::validate_composer_report_rows(report, &p, &source)?;
+        Ok(source)
+    })();
+    if let Ok(source) = result {
+        value["scopeValid"] = json!(true);
+        value["lockKind"] = json!("composer-lock");
+        value["sourceDigests"] = json!(source);
+        value["reason"] = json!(
+            "Exact report scope reviewed; Composer production source/runtime/host qualification pending"
+        );
+    }
+    // This dormant source stage never advertises production eligibility.
+    Some(value)
+}
 pub(crate) fn report_scope(
     store: &Store,
     scan_id: &str,
@@ -401,6 +479,95 @@ pub(crate) fn prepare(store: &Store, r: PrepareRequest) -> Result<Value> {
     let guard = BranchLease::acquire(store, &r.project_id, &r.branch)?;
     guard.require_intent(store, &r.intent_id)?;
     prepare_with(store, r, Policy::Production, runner::resolve_installed)
+}
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+pub(crate) fn fixture_bound_prepare(
+    store: &Store,
+    r: PrepareRequest,
+    preview: &str,
+    source_phrase: &str,
+) -> Result<Value> {
+    runner::composer_runtime_linux::with_bound_runtime_fixture(|| {
+        let guard = BranchLease::acquire(store, &r.project_id, &r.branch)?;
+        guard.require_intent(store, &r.intent_id)?;
+        crate::composer_update::local_source_provider::verify_bound_source_for_prepare(
+            store,
+            &r.intent_id,
+            preview,
+            &r.runtime_fingerprint,
+            source_phrase,
+        )?;
+        prepare_with(store, r, Policy::Fixture, |s, receipt| {
+            runner::composer_runtime_linux::resolve_bound_native_candidate(
+                s,
+                receipt,
+                preview,
+                source_phrase,
+            )
+        })
+    })
+}
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+pub(crate) fn fixture_bound_approve(
+    store: &Store,
+    project_id: &str,
+    branch: &str,
+    candidate: &str,
+    confirmation: &str,
+) -> Result<Value> {
+    runner::composer_runtime_linux::with_bound_runtime_fixture(|| {
+        let guard = BranchLease::acquire(store, project_id, branch)?;
+        guard.require_candidate(store, candidate)?;
+        if runner::prepared_scope(store, candidate)?.target.adapter != Adapter::ComposerRoot {
+            return Err("Only exact bound Composer fixture".into());
+        }
+        approve_with(
+            store,
+            project_id,
+            branch,
+            candidate,
+            confirmation,
+            Policy::Fixture,
+        )
+    })
+}
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+pub(crate) fn fixture_bound_apply(
+    store: &Store,
+    project_id: &str,
+    branch: &str,
+    candidate: &str,
+    receipt: &str,
+    confirmation: &str,
+    interrupt: bool,
+) -> Result<Value> {
+    runner::composer_runtime_linux::with_bound_runtime_fixture(|| {
+        let guard = BranchLease::acquire(store, project_id, branch)?;
+        guard.require_candidate(store, candidate)?;
+        if runner::prepared_scope(store, candidate)?.target.adapter != Adapter::ComposerRoot {
+            return Err("Only exact bound Composer fixture".into());
+        }
+        if interrupt {
+            interrupt_composer_portal_application_fixture(
+                store,
+                project_id,
+                branch,
+                candidate,
+                receipt,
+                confirmation,
+            )?;
+            return Err("Expected synthetic interruption".into());
+        }
+        apply_with(
+            store,
+            project_id,
+            branch,
+            candidate,
+            receipt,
+            confirmation,
+            Policy::Fixture,
+        )
+    })
 }
 pub(super) fn prepare_with(
     store: &Store,
@@ -699,6 +866,52 @@ pub(super) fn apply_with(
     }
 }
 
+/// Test-only injected process loss after the exact applying CAS. The real
+/// recovery/status paths are unchanged and exercised after reopening state.
+#[cfg(test)]
+pub(super) fn interrupt_composer_portal_application_fixture(
+    store: &Store,
+    project_id: &str,
+    branch: &str,
+    id: &str,
+    receipt_id: &str,
+    confirmation: &str,
+) -> Result<()> {
+    if confirmation != format!("APPLY CANDIDATE {}", prefix(receipt_id)?) {
+        return Err("Exact apply confirmation required".into());
+    }
+    let (c, project) = current_candidate(store, project_id, branch, id, Policy::Fixture)?;
+    if c.review.target.adapter != Adapter::ComposerRoot {
+        return Err("Expected Composer fixture".into());
+    }
+    let _lease = store.operation_lease(CANDIDATES, id)?;
+    let (marker, mut job) = store
+        .named_get::<CandidateState>(CANDIDATES, id)?
+        .ok_or("Missing local candidate")?;
+    if job.project != project
+        || job.branch != branch
+        || job.status != "approved"
+        || job.receipt_id.as_deref() != Some(receipt_id)
+        || job.review_id != c.review_id
+        || Some(&job.validation_id) != c.validation_id.as_ref()
+    {
+        return Err("Wrong exact local candidate receipt".into());
+    }
+    if transaction::portal_receipt_status(
+        store,
+        project_id,
+        branch,
+        &job.review_id,
+        &job.validation_id,
+        receipt_id,
+    )? != "approved"
+    {
+        return Err("Candidate receipt consumed or expired".into());
+    }
+    job.status = "applying".into();
+    store.named_save(CANDIDATES, id, &job, Some(&marker))?;
+    runner::interrupt_composer_portal_application_fixture(store, id, receipt_id, confirmation)
+}
 pub(crate) fn candidate_status(
     store: &Store,
     project_id: &str,
@@ -843,6 +1056,8 @@ mod tests {
             bundle_root: Some("/fixture/pnpm".into()),
             bundle_sha256: Some("c".repeat(64)),
             bundle_files: 1,
+            #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+            composer_runtime: None,
         };
         assert!(Policy::LinuxCandidate.runtime(&identity).is_ok());
         identity.expected_version = "9.16.0".into();
@@ -873,6 +1088,8 @@ mod tests {
             bundle_root: Some("/fixture/yarn".into()),
             bundle_sha256: Some("c".repeat(64)),
             bundle_files: 1,
+            #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+            composer_runtime: None,
         };
         assert!(Policy::LinuxCandidate.runtime(&id).is_ok());
         id.expected_version = "1.22.21".into();

@@ -116,6 +116,10 @@ pub struct Target {
     lock_path: String,
 }
 impl Target {
+    #[cfg(test)]
+    pub(crate) fn adapter(&self) -> Adapter {
+        self.adapter
+    }
     fn for_adapter(adapter: Adapter) -> Self {
         let (manifest, lock) = match adapter {
             Adapter::PnpmV9 => ("package.json", "pnpm-lock.yaml"),

@@ -54,6 +54,15 @@ pub fn plan_pnpm_commands(pin: &str, observed_version: &str) -> Result<PnpmComma
 /// Future real runtime qualification must be constructed only by a verified
 /// resolver/validator. This type is neither deserializable nor user constructible.
 /// Synthetic fixture construction exists only in unit tests.
+#[cfg(test)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct LocalComposerProof {
+    pub mode: String,
+    pub evidence_id: String,
+    pub evidence_sha256: String,
+}
+
 pub struct Qualification {
     review_identity: String,
     target: Target,
@@ -64,6 +73,8 @@ pub struct Qualification {
     updated_passed: bool,
     runtime_fingerprint: Option<String>,
     archive_proof_digest: Option<String>,
+    #[cfg(test)]
+    local_composer_proof: Option<LocalComposerProof>,
     baseline_checks: Vec<String>,
     updated_checks: Vec<String>,
     #[cfg(test)]
@@ -85,6 +96,7 @@ impl Qualification {
             updated_passed: passed,
             runtime_fingerprint: None,
             archive_proof_digest: None,
+            local_composer_proof: None,
             baseline_checks: vec![],
             updated_checks: vec![],
             interrupt_after_first: interrupt,
@@ -186,20 +198,74 @@ impl Qualification {
             updated_passed: true,
             runtime_fingerprint: Some(fingerprint),
             archive_proof_digest,
+            #[cfg(test)]
+            local_composer_proof: None,
             baseline_checks: baseline,
             updated_checks: updated,
             #[cfg(test)]
             interrupt_after_first: false,
         })
     }
+    #[cfg(test)]
+    pub(crate) fn verified_local_composer_fixture(
+        store: &Store,
+        review: &Review,
+        fingerprint: String,
+        proof: LocalComposerProof,
+    ) -> Result<Self> {
+        super::runner::composer_fixture::local_native::high_level::verify_evidence(
+            store,
+            review,
+            &fingerprint,
+            &proof,
+        )?;
+        // Separate fixture-only path: no archive digest, no change to strict constructor.
+        Ok(Self {
+            review_identity: review_identity(review)?,
+            target: review.target.clone(),
+            source: review.source.clone(),
+            candidate: review.candidate.clone(),
+            runtime_version: "2.11.4".into(),
+            baseline_passed: true,
+            updated_passed: true,
+            runtime_fingerprint: Some(fingerprint),
+            archive_proof_digest: None,
+            local_composer_proof: Some(proof),
+            baseline_checks: vec!["frozen_install".into(), "test".into()],
+            updated_checks: vec!["frozen_install".into(), "test".into()],
+            interrupt_after_first: false,
+        })
+    }
     fn matches_validation(&self, validation: &Validation) -> bool {
+        #[cfg(test)]
+        if self.local_composer_proof != validation.local_composer_proof {
+            return false;
+        }
         validation.runtime_version == self.runtime_version
             && validation.runtime_fingerprint == self.runtime_fingerprint
             && validation.archive_proof_digest == self.archive_proof_digest
             && validation.baseline_checks == self.baseline_checks
             && validation.updated_checks == self.updated_checks
     }
-    fn restore_real(review: &Review, v: &Validation) -> Result<Self> {
+    fn restore_real(_store: &Store, review: &Review, v: &Validation) -> Result<Self> {
+        #[cfg(test)]
+        if let Some(proof) = v.local_composer_proof.clone() {
+            if v.archive_proof_digest.is_some() {
+                return Err("Local and archive proof modes cannot coexist".into());
+            }
+            let qualified = Self::verified_local_composer_fixture(
+                _store,
+                review,
+                v.runtime_fingerprint
+                    .clone()
+                    .ok_or("Missing local runtime fingerprint")?,
+                proof,
+            )?;
+            if !qualified.matches_validation(v) {
+                return Err("Local qualification differs from signed validation".into());
+            }
+            return Ok(qualified);
+        }
         Self::verified_runner_with_archive(
             review,
             v.runtime_version.clone(),
@@ -236,6 +302,9 @@ pub struct Validation {
     runtime_fingerprint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     archive_proof_digest: Option<String>,
+    #[cfg(test)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    local_composer_proof: Option<LocalComposerProof>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     baseline_checks: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -348,6 +417,21 @@ fn signed_validation(
     {
         return Err("Validation does not bind the exact reviewed candidate and baseline".into());
     }
+    #[cfg(test)]
+    if let Some(proof) = validation.local_composer_proof.as_ref() {
+        if validation.archive_proof_digest.is_some() {
+            return Err("Local and archive proof modes cannot coexist".into());
+        }
+        super::runner::composer_fixture::local_native::high_level::verify_evidence(
+            store,
+            review,
+            validation
+                .runtime_fingerprint
+                .as_deref()
+                .ok_or("Missing local runtime fingerprint")?,
+            proof,
+        )?;
+    }
     if let Some(fingerprint) = validation.runtime_fingerprint.as_deref() {
         let binding = review
             .intent
@@ -392,6 +476,21 @@ pub fn record_validation(
             &qualified.runtime_version,
         )?;
     }
+    #[cfg(test)]
+    if let Some(proof) = qualified.local_composer_proof.as_ref() {
+        if qualified.archive_proof_digest.is_some() {
+            return Err("Local and archive proof modes cannot coexist".into());
+        }
+        super::runner::composer_fixture::local_native::high_level::verify_evidence(
+            store,
+            &review,
+            qualified
+                .runtime_fingerprint
+                .as_deref()
+                .ok_or("Missing local runtime fingerprint")?,
+            proof,
+        )?;
+    }
     store.put(
         UPGRADE_VALIDATIONS,
         &Validation {
@@ -405,6 +504,8 @@ pub fn record_validation(
             updated_passed: true,
             runtime_fingerprint: qualified.runtime_fingerprint.clone(),
             archive_proof_digest: qualified.archive_proof_digest.clone(),
+            #[cfg(test)]
+            local_composer_proof: qualified.local_composer_proof.clone(),
             baseline_checks: qualified.baseline_checks.clone(),
             updated_checks: qualified.updated_checks.clone(),
         },
@@ -1021,7 +1122,7 @@ pub(crate) fn ensure_removable(
 /// validation/journal, not an installed runtime or still-current project config.
 pub fn recover_bound_candidate(store: &Store, receipt_id: &str, confirmation: &str) -> Result<()> {
     let (_, review, validation) = verify_receipt(store, receipt_id, false)?;
-    let qualified = Qualification::restore_real(&review, &validation)?;
+    let qualified = Qualification::restore_real(store, &review, &validation)?;
     recover_candidate(store, receipt_id, &qualified, confirmation)
 }
 pub(crate) fn recover_for_project(
@@ -1047,6 +1148,7 @@ pub(super) fn restore_qualification(
     review: &Review,
 ) -> Result<Qualification> {
     Qualification::restore_real(
+        store,
         review,
         &signed_validation(store, review_id, validation_id, review)?,
     )
@@ -1456,4 +1558,31 @@ mod branch_retirement_receipt_tests {
         assert!(unconsumed_receipt_phase(10, 20, 21, true).is_err());
         assert!(unconsumed_receipt_phase(10, 20, 9, false).is_err());
     }
+}
+
+#[cfg(test)]
+pub(crate) fn assert_local_cross_mode_rejected(
+    store: &Store,
+    review_id: &str,
+    validation_id: &str,
+    review: &Review,
+    expected: &LocalComposerProof,
+) -> Result<()> {
+    let local: Validation = store.get(UPGRADE_VALIDATIONS, validation_id)?;
+    assert_eq!(local.local_composer_proof.as_ref(), Some(expected));
+    assert!(local.archive_proof_digest.is_none());
+    let mut both = local.clone();
+    both.archive_proof_digest = Some("0".repeat(64));
+    let id = store.put(UPGRADE_VALIDATIONS, &both)?;
+    assert!(signed_validation(store, review_id, &id, review).is_err());
+    let mut missing = local;
+    missing.local_composer_proof = None;
+    assert!(
+        serde_json::to_value(&missing)?
+            .get("localComposerProof")
+            .is_none()
+    );
+    let id = store.put(UPGRADE_VALIDATIONS, &missing)?;
+    assert!(restore_qualification(store, review_id, &id, review).is_err());
+    Ok(())
 }

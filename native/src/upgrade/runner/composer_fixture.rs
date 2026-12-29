@@ -62,7 +62,7 @@ fn fixture_root() -> Option<PathBuf> {
 fn root() -> PathBuf {
     fixture_root().expect("Explicit verified synthetic Composer fixture root required")
 }
-fn provenance() -> PathBuf {
+pub(super) fn provenance() -> PathBuf {
     root().join("fixture/public-archive-provenance")
 }
 fn extension_dir() -> PathBuf {
@@ -77,7 +77,7 @@ fn php() -> PathBuf {
 fn phar() -> PathBuf {
     root().join("downloads/composer-2.11.4.phar")
 }
-pub(super) fn approved() -> bool {
+pub(crate) fn approved() -> bool {
     cfg!(target_os = "linux")
         && env::var("BRANCHMINT_APPROVED_SYNTHETIC_COMPOSER_TEST").as_deref() == Ok("1")
         && fixture_root().is_some()
@@ -88,7 +88,7 @@ pub(super) fn is_runtime(runtime: &Runtime) -> bool {
         && runtime.exe == php()
         && runtime.entry.as_ref() == Some(&phar())
 }
-fn exact_scope(plan: &Intent) -> Result<()> {
+pub(super) fn exact_scope(plan: &Intent) -> Result<()> {
     let actual: BTreeSet<_> = plan
         .public_versions
         .iter()
@@ -441,7 +441,7 @@ fn verified_archives(
     }
     Ok(result)
 }
-fn walk_files(root: &Path) -> Result<ArchiveManifest> {
+pub(super) fn walk_files(root: &Path) -> Result<ArchiveManifest> {
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     let mut result = ArchiveManifest::default();
@@ -917,3 +917,5 @@ fn live_cloud_composer_archive_bound_signed_runner_recovery() {
         fingerprint, proof_digest
     );
 }
+
+pub(crate) mod local_native;

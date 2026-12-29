@@ -48,7 +48,19 @@ pub(crate) const UPGRADE_RECEIPTS: &str = "upgrade-receipts-v1";
 pub(crate) const UPGRADE_INTENTS: &str = "upgrade-intents-v1";
 pub(crate) const UPGRADE_PREPARE_RECEIPTS: &str = "upgrade-prepare-receipts-v1";
 pub(crate) const UPGRADE_PREPARED: &str = "upgrade-prepared-v1";
+#[cfg(test)]
+pub(crate) const COMPOSER_LOCAL_FIXTURE: &str = "composer-local-fixture-v1";
+#[cfg(test)]
+pub(crate) const COMPOSER_SOURCE_FIXTURE: &str = "composer-source-fixture-v1";
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+pub(crate) const COMPOSER_RUNTIME_REVIEW_FIXTURE: &str = "composer-runtime-review-fixture-v1";
 const KINDS: &[&str] = &[
+    #[cfg(test)]
+    COMPOSER_LOCAL_FIXTURE,
+    #[cfg(test)]
+    COMPOSER_SOURCE_FIXTURE,
+    #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+    COMPOSER_RUNTIME_REVIEW_FIXTURE,
     SCANS,
     PLANS,
     RECEIPTS,
@@ -385,6 +397,54 @@ impl Store {
         }
         Ok(())
     }
+    #[cfg(test)]
+    pub(crate) fn consume_composer_source_fixture(&self, id: &str) -> Result<()> {
+        let path = self.file(COMPOSER_SOURCE_FIXTURE, id)?;
+        read_regular(&path)?;
+        create_private(&path.with_extension("used"), b"consumed\n")
+            .map_err(|_| "Composer source consent already consumed".into())
+    }
+    #[cfg(test)]
+    pub(crate) fn composer_source_fixture_consumed(&self, id: &str) -> Result<bool> {
+        let path = self
+            .file(COMPOSER_SOURCE_FIXTURE, id)?
+            .with_extension("used");
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e.into()),
+            Ok(_) => {
+                self.verify_composer_source_fixture_consumed(id)?;
+                Ok(true)
+            }
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn verify_composer_source_fixture_consumed(&self, id: &str) -> Result<()> {
+        let path = self
+            .file(COMPOSER_SOURCE_FIXTURE, id)?
+            .with_extension("used");
+        if read_regular(&path)? != b"consumed\n" {
+            return Err("Composer source consent consumption missing".into());
+        }
+        Ok(())
+    }
+    #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+    pub(crate) fn consume_composer_runtime_fixture(&self, id: &str) -> Result<()> {
+        let path = self.file(COMPOSER_RUNTIME_REVIEW_FIXTURE, id)?;
+        read_regular(&path)?;
+        create_private(&path.with_extension("used"), b"consumed\n")
+            .map_err(|_| "Composer runtime consent already consumed".into())
+    }
+    #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+    pub(crate) fn verify_composer_runtime_fixture_consumed(&self, id: &str) -> Result<()> {
+        let path = self
+            .file(COMPOSER_RUNTIME_REVIEW_FIXTURE, id)?
+            .with_extension("used");
+        if read_regular(&path)? != b"consumed\n" {
+            return Err("Reviewed runtime consent consumption missing".into());
+        }
+        Ok(())
+    }
     pub(crate) fn consume_upgrade_prepare(&self, id: &str) -> Result<()> {
         let file = self.file(UPGRADE_PREPARE_RECEIPTS, id)?;
         read_regular(&file)?;
@@ -411,6 +471,63 @@ impl Store {
             return Err("Resolver consent consumption evidence invalid".into());
         }
         Ok(())
+    }
+    // Dormant source archive state. Only digest-addressed bounded private files,
+    // no browser path or user-provided filename. Signed preview authenticates bytes.
+    #[cfg(test)]
+    pub(crate) fn composer_source_data_directory(&self, id: &str, create: bool) -> Result<PathBuf> {
+        if !valid_id(id) {
+            return Err("Invalid Composer source preview ID".into());
+        }
+        check_dir(&self.root)?;
+        let base = self.root.join("composer-source-data-fixture-v1");
+        if create {
+            let _lease = self.operation_lease("composer-source-fixture-status", "bundles")?;
+            mkdir_private(&base)?;
+            if fs::read_dir(&base)?.take(4).count() >= 4 {
+                return Err("Composer source fixture quota reached".into());
+            }
+            let dir = base.join(id);
+            if dir.try_exists()? {
+                return Err("Composer source preview already persisted".into());
+            }
+            mkdir_private(&dir)?;
+            return Ok(dir);
+        }
+        check_dir(&base)?;
+        let dir = base.join(id);
+        check_dir(&dir)?;
+        Ok(dir)
+    }
+    #[cfg(test)]
+    pub(crate) fn write_composer_source_blob(
+        &self,
+        id: &str,
+        digest: &str,
+        bytes: &[u8],
+    ) -> Result<()> {
+        if !valid_id(digest) || hash(bytes) != digest {
+            return Err("Invalid Composer source blob digest".into());
+        }
+        let path = self.composer_source_data_directory(id, false)?.join(digest);
+        if path.try_exists()? {
+            if self.read_composer_source_blob(id, digest)? != bytes {
+                return Err("Composer source blob collision".into());
+            }
+            return Ok(());
+        }
+        create_private(&path, bytes)
+    }
+    #[cfg(test)]
+    pub(crate) fn read_composer_source_blob(&self, id: &str, digest: &str) -> Result<Vec<u8>> {
+        if !valid_id(digest) {
+            return Err("Invalid Composer source blob digest".into());
+        }
+        let bytes = read_regular(&self.composer_source_data_directory(id, false)?.join(digest))?;
+        if hash(&bytes) != digest {
+            return Err("Persisted Composer source blob tampered".into());
+        }
+        Ok(bytes)
     }
     pub(crate) fn create_run_directory(&self) -> Result<(String, PathBuf)> {
         check_dir(&self.root)?;
@@ -636,7 +753,12 @@ impl Store {
                 | "upgrade-portal-intents"
                 | "upgrade-portal-candidates"
                 | "upgrade-portal-branches"
-        ) || name.is_empty()
+        ) && !(cfg!(test)
+            && matches!(
+                kind,
+                "composer-source-fixture-status" | "composer-source-fixture-review"
+            ))
+            || name.is_empty()
             || name.len() > 64
             || !name
                 .bytes()

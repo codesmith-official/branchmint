@@ -470,6 +470,24 @@ pub fn verify_berry_package(
     }
     Ok(manifest)
 }
+/// Bounded archive shape/content read for explicitly trusted local cache.
+/// This is NOT independent source/publisher authentication.
+#[cfg(test)]
+pub(crate) fn reviewed_local_composer_zip(
+    commit: &str,
+    root: &str,
+    data: &[u8],
+) -> Result<ArchiveManifest> {
+    if commit.len() != 40
+        || !commit
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
+        return Err("Exact commit required".into());
+    }
+    zip_manifest(data, root, ZipKind::Composer { commit })
+}
+
 /// Composer's official Git archive ZIP must match bytes independently obtained
 /// from the exact verified Git commit/tree. The caller still owns that trust
 /// proof (including export-ignore policy); a matching commit comment alone
