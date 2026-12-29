@@ -1,0 +1,13 @@
+{
+  "author": {
+    "name": "CodeSmith"
+  },
+  "description": "Local-first branch-aware dependency maintenance and human-approved workflows.",
+  "displayName": "BranchMint by CodeSmith",
+  "icon": "./assets/branchmint-logo.png",
+  "license": "MIT",
+  "mcpServers": "./branchmint.mcpb",
+  "name": "branchmint",
+  "repository": "https://github.com/codesmith-official/branchmint",
+  "version": "0.1.0-alpha.11"
+}
