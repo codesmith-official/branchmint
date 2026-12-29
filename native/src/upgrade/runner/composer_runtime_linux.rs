@@ -868,6 +868,13 @@ fn exact_zend_policy(
 fn allowed_builtin(php85_system: bool, name: &str) -> bool {
     BUILTIN_ALLOWLIST.contains(&name) || (php85_system && matches!(name, "uri" | "zend_opcache"))
 }
+fn rejected_builtin_names(php85_system: bool, names: &BTreeSet<String>) -> Vec<&str> {
+    names
+        .iter()
+        .map(String::as_str)
+        .filter(|name| !allowed_builtin(php85_system, name))
+        .collect()
+}
 fn probe(
     rt: &ReviewedRuntime,
     cwd: &Path,
@@ -1025,8 +1032,24 @@ fn observe_after_consumption(
     let php85_system = exact_system_opcache(rt.profile());
     ci_phase("php_base_probe_start");
     let (base_probe, base) = probe(&rt, job, &e, false)?;
-    if base.iter().any(|n| !allowed_builtin(php85_system, n)) {
+    let rejected = rejected_builtin_names(php85_system, &base);
+    if !rejected.is_empty() {
         ci_phase("php_builtin_allowlist_rejected");
+        // Only the already-consumed exact public CI synthetic probe reaches
+        // this diagnostic. Names passed module_names' bounded ASCII validation;
+        // no raw PHP process output, paths, environment or credentials.
+        if crate::composer_update::local_source_provider::ci_guard().is_ok() {
+            eprintln!(
+                "CI_COMPOSER_UNREVIEWED_BUILTINS count={} names={}",
+                rejected.len(),
+                rejected
+                    .iter()
+                    .take(32)
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(",")
+            );
+        }
         return Err(
             "Unexpected built-in PHP module; explicit runtime review cannot qualify this build"
                 .into(),
@@ -1744,6 +1767,20 @@ mod tests {
         assert!(allowed_builtin(true, "zend_opcache"));
         assert!(!allowed_builtin(false, "zend_opcache"));
         assert!(!allowed_builtin(true, "xdebug"));
+        let unknown = module_names(
+            &[
+                "json".into(),
+                "Zend OPcache".into(),
+                "xdebug".into(),
+                "another_module".into(),
+            ],
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            rejected_builtin_names(true, &unknown),
+            ["another_module", "xdebug"]
+        );
         assert_eq!(CI_OPCACHE_ARGS.len(), 12);
     }
     use std::os::unix::fs::symlink;
