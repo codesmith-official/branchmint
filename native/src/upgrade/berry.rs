@@ -357,11 +357,7 @@ mod tests {
             &fs::read(fixtures.join("runtime-node-2026-12-24/proofs.json")).unwrap(),
         )
         .unwrap();
-        let bundle = BerryBundle::captured(
-            &fixtures.join("ap/berry"),
-            &catalog,
-        )
-        .unwrap();
+        let bundle = BerryBundle::captured(&fixtures.join("ap/berry"), &catalog).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let cwd = dunce::canonicalize(dir.path()).unwrap();
         let root = fixtures.join("runtime-node-2026-12-24/yarn-berry");
@@ -389,11 +385,7 @@ mod tests {
             &fs::read(fixtures.join("runtime-node-2026-12-24/proofs.json")).unwrap(),
         )
         .unwrap();
-        let b = BerryBundle::captured(
-            &fixtures.join("ap/berry"),
-            &catalog,
-        )
-        .unwrap();
+        let b = BerryBundle::captured(&fixtures.join("ap/berry"), &catalog).unwrap();
         let bytes = b.encode().unwrap();
         assert_eq!(
             BerryBundle::decode(&bytes).unwrap().encode().unwrap(),

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {upgradeEligibility,canApproveCandidate,canApplyCandidate,qualifiedManagers} from '../apps/portal/src/alternate-upgrade-model.ts';
 const row={id:'dependencies:is-number',category:'dependencies',name:'is-number',declared:'6.0.0',locked:'6.0.0',recommended:'7.0.0',status:'update_available',registryEvidence:'implicit_pnpm'};
 function fixture(manager='pnpm',version='9.18.0',platform='linux') {
- const c=qualifiedManagers[manager],scope={repo:'/fixture',branch:'main',checkedOut:'main',commit:'abcdef',dirty:false};
- return {scanId:'abc123',stored:{report:{scope,mode:'committed',ecosystem:manager,rootNode:true,summary:{total:1,unchecked:0},rows:[{...row,registryEvidence:'implicit_'+manager}]}},complete:true,stale:false,workingTreeDirty:false,ignored:[],upgradeReadiness:{[manager]:{state:'approval_available',enabled:true,adapter:c.adapter,platform,expectedVersion:platform==='linux'&&manager==='pnpm'?'9.x':c.version,reason:'Fixture qualified'}},upgradeScope:{eligible:true,adapter:c.adapter,platform,expectedVersion:version,packageManager:manager+'@'+version,manifestPath:c.manifest,lockPath:c.lock,lockKind:c.lockKind,projectId:'fixture',root:'.',scanId:'abc123',branch:'main',commit:'abcdef'}};
+ const ecosystem=manager==='yarnBerry'?'yarn':manager,c=qualifiedManagers[manager],scope={repo:'/fixture',branch:'main',checkedOut:'main',commit:'abcdef',dirty:false};
+ return {scanId:'abc123',stored:{report:{scope,mode:'committed',ecosystem,rootNode:true,summary:{total:1,unchecked:0},rows:[{...row,registryEvidence:'implicit_'+ecosystem}]}},complete:true,stale:false,workingTreeDirty:false,ignored:[],upgradeReadiness:{[manager]:{state:'approval_available',enabled:true,adapter:c.adapter,platform,expectedVersion:platform==='linux'&&manager==='pnpm'?'9.x':c.version,reason:'Fixture qualified'}},upgradeScope:{eligible:true,adapter:c.adapter,platform,expectedVersion:version,packageManager:ecosystem+'@'+version,manifestPath:c.manifest,lockPath:c.lock,lockKind:c.lockKind,projectId:'fixture',root:'.',scanId:'abc123',branch:'main',commit:'abcdef'}};
 }
 function gate(r){return upgradeEligibility(r,'main',true,'fixture')}
 test('Linux enables exact stable root pnpm v9 and qualified exact Yarn/Bun pins only when backend readiness and scope agree',()=>{
@@ -24,4 +24,15 @@ test('Windows remains report-only; candidate runtime must match exact report sco
  assert(canApproveCandidate(c,g,r));assert(canApplyCandidate(c,g,r));
  assert(!canApplyCandidate({...c,validation:{...c.validation,runtimeVersion:'9.15.9'}},g,r));
  assert(!canApproveCandidate(c,gate({...r,stale:true}),r));
+});
+
+test('Berry requires independent explicit readiness plus exact Linux v4.19.0 lock scope; no Classic inference',()=>{
+ const r=fixture('yarnBerry','4.19.0');assert(gate(r).allowed);assert.equal(gate(r).manager,'yarnBerry');
+ assert(!gate({...r,upgradeReadiness:{yarn:fixture('yarn','1.22.22').upgradeReadiness.yarn}}).allowed);
+ assert(!gate({...r,upgradeReadiness:{yarnBerry:{...r.upgradeReadiness.yarnBerry,enabled:false,state:'qualification_pending'}}}).allowed);
+ assert(!gate({...r,upgradeScope:{...r.upgradeScope,adapter:'yarnClassic'}}).allowed);
+ for(const v of ['4.18.0','4.19.1','4.x'])assert(!gate(fixture('yarnBerry',v)).allowed);
+ for(const platform of ['windows','macos'])assert(!gate(fixture('yarnBerry','4.19.0',platform)).allowed);
+ const c={canApprove:true,canApply:true,status:'validated',validationId:'validation',validation:{baselinePassed:true,updatedPassed:true,runtimeVersion:'4.19.0'},review:{target:{adapter:'yarnBerry',root:'.',manifestPath:'package.json',lockPath:'yarn.lock'},scope:r.stored.report.scope}};
+ assert(canApproveCandidate(c,gate(r),r));assert(canApplyCandidate(c,gate(r),r));assert(!canApplyCandidate({...c,review:{...c.review,target:{...c.review.target,adapter:'yarnClassic'}}},gate(r),r));
 });

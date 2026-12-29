@@ -361,6 +361,20 @@ pub(super) fn derive(
         changes.push(c);
     }
     changes.sort_by(|a, b| a.id.cmp(&b.id));
+    if adapter == Adapter::YarnBerry {
+        // Fail closed at report/draft time before any runtime/network probe:
+        // only the exact metadata-v10 root direct public leaf scope qualifies.
+        let (before, after) =
+            crate::alternative_node::upgrade::berry_resolver_scope(&m, &l, &changes)?;
+        let union: BTreeSet<_> = before.union(&after).cloned().collect();
+        let approved: BTreeSet<_> = versions
+            .iter()
+            .map(|v| (v.name.clone(), v.version.clone()))
+            .collect();
+        if union != approved || approved.len() != versions.len() {
+            return Err("Berry structural scope differs from exact reviewed versions".into());
+        }
+    }
     Ok(Intent {
         schema: SCHEMA,
         scan_id: scan_id.into(),

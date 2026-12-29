@@ -1,10 +1,10 @@
 import type {Report,Row} from './types';
-export const qualifiedManagers={pnpm:{adapter:'pnpmV9',version:'9.15.9',manifest:'package.json',lock:'pnpm-lock.yaml',lockKind:'pnpm-v9'},yarn:{adapter:'yarnClassic',version:'1.22.22',manifest:'package.json',lock:'yarn.lock',lockKind:'yarn-classic-v1'},bun:{adapter:'bunText',version:'1.5.0',manifest:'package.json',lock:'bun.lock',lockKind:'bun-text-v2'}} as const;
+export const qualifiedManagers={pnpm:{adapter:'pnpmV9',version:'9.15.9',manifest:'package.json',lock:'pnpm-lock.yaml',lockKind:'pnpm-v9'},yarn:{adapter:'yarnClassic',version:'1.22.22',manifest:'package.json',lock:'yarn.lock',lockKind:'yarn-classic-v1'},yarnBerry:{adapter:'yarnBerry',version:'4.19.0',manifest:'package.json',lock:'yarn.lock',lockKind:'yarn-berry'},bun:{adapter:'bunText',version:'1.5.0',manifest:'package.json',lock:'bun.lock',lockKind:'bun-text-v2'}} as const;
 export type Manager=keyof typeof qualifiedManagers;
 export type Eligibility={allowed:boolean;reason:string;manager?:Manager;expectedVersion?:string;platform?:'windows'|'linux'};
 export function upgradeEligibility(report:Report|null,branch:string,canMutate:boolean,projectId:string):Eligibility{
  if(!report||report.historicalWorkingTree)return {allowed:false,reason:'No current report. Recheck the branch to assess upgrade eligibility. Saved operation recovery remains available.'};
- const manager=report.stored.report.ecosystem as Manager,config=qualifiedManagers[manager];
+ const ecosystem=report.stored.report.ecosystem,manager=(ecosystem==='yarn'&&report.upgradeScope?.lockKind==='yarn-berry'?'yarnBerry':ecosystem) as Manager,config=ecosystem==='yarnBerry'?undefined:qualifiedManagers[manager];
  if(!config)return {allowed:false,reason:'This manager is report-only.'};
  const fail=(reason:string):Eligibility=>({allowed:false,reason,manager});
  const ready=report.upgradeReadiness?.[manager];
@@ -16,9 +16,9 @@ export function upgradeEligibility(report:Report|null,branch:string,canMutate:bo
  const scope=report.upgradeScope;
  const platform='linux';
  const expectedVersion=linuxPnpm?scope?.expectedVersion:config.version;
- if(!scope||scope.eligible!==true||scope.adapter!==config.adapter||scope.platform!==platform||!expectedVersion||(linuxPnpm&&!/^9\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(expectedVersion))||scope.expectedVersion!==expectedVersion||scope.packageManager!==manager+'@'+expectedVersion||scope.manifestPath!==config.manifest||scope.lockPath!==config.lock||scope.lockKind!==config.lockKind||scope.projectId!==projectId||scope.root!=='.'||scope.scanId!==report.scanId||scope.branch!==branch||scope.commit!==report.stored.report.scope.commit)return fail(scope?.reason||'Exact committed manager pin, lockfile and root scope have not been qualified for this report. Recheck after a supported release.');
+ if(!scope||scope.eligible!==true||scope.adapter!==config.adapter||scope.platform!==platform||!expectedVersion||(linuxPnpm&&!/^9\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(expectedVersion))||scope.expectedVersion!==expectedVersion||scope.packageManager!==ecosystem+'@'+expectedVersion||scope.manifestPath!==config.manifest||scope.lockPath!==config.lock||scope.lockKind!==config.lockKind||scope.projectId!==projectId||scope.root!=='.'||scope.scanId!==report.scanId||scope.branch!==branch||scope.commit!==report.stored.report.scope.commit)return fail(scope?.reason||'Exact committed manager pin, lockfile and root scope have not been qualified for this report. Recheck after a supported release.');
  const direct=report.stored.report.rows;
- if(direct.length===0||direct.length>20||direct.length!==report.stored.report.summary.total||direct.some(r=>!r.name||r.id!==r.category+':'+r.name||!['dependencies','devDependencies'].includes(r.category)||typeof r.declared!=='string'||r.declared!==r.locked||!exact.test(r.declared)||!['public_npm','implicit_'+manager].includes(r.registryEvidence||'')||!['up_to_date','update_available'].includes(r.status)))return fail('This qualified resolver requires at most 20 direct stable exact pins, all checked; ranges, peers, optional packages and overrides are report-only.');
+ if(direct.length===0||direct.length>20||direct.length!==report.stored.report.summary.total||direct.some(r=>!r.name||r.id!==r.category+':'+r.name||!['dependencies','devDependencies'].includes(r.category)||typeof r.declared!=='string'||r.declared!==r.locked||!exact.test(r.declared)||!['public_npm','implicit_'+ecosystem].includes(r.registryEvidence||'')||!['up_to_date','update_available'].includes(r.status)))return fail('This qualified resolver requires at most 20 direct stable exact pins, all checked; ranges, peers, optional packages and overrides are report-only.');
  return {allowed:true,reason:ready.reason,manager,platform,expectedVersion};
 }
 const exact=/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;

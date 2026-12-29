@@ -27,8 +27,40 @@ pub(crate) fn adapter_enabled(adapter: Adapter) -> bool {
         Adapter::PnpmV9 | Adapter::YarnClassic | Adapter::BunText => {
             cfg!(all(target_os = "linux", target_arch = "x86_64"))
         }
-        Adapter::ComposerRoot | Adapter::YarnBerry => false,
+        Adapter::YarnBerry => {
+            // Qualification is a scoped, test-binary-only override. Ordinary
+            // release binaries cannot enable this path using an environment flag.
+            #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+            {
+                BERRY_ACTION_QUALIFICATION.with(std::cell::Cell::get)
+            }
+            #[cfg(not(all(test, target_os = "linux", target_arch = "x86_64")))]
+            {
+                false
+            }
+        }
+        Adapter::ComposerRoot => false,
     }
+}
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+thread_local! {
+    static BERRY_ACTION_QUALIFICATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+pub(crate) fn with_berry_action_qualification<T>(run: impl FnOnce() -> T) -> T {
+    assert_eq!(
+        std::env::var("BRANCHMINT_APPROVED_DIRECT_LINUX_PORTAL_TEST").as_deref(),
+        Ok("1")
+    );
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            BERRY_ACTION_QUALIFICATION.with(|v| v.set(false));
+        }
+    }
+    BERRY_ACTION_QUALIFICATION.with(|v| assert!(!v.replace(true)));
+    let _reset = Reset;
+    run()
 }
 pub(crate) fn portal_adapter_enabled(adapter: Adapter) -> bool {
     portal_flow::Policy::Production.allowed(adapter)
@@ -44,6 +76,7 @@ pub(crate) fn readiness() -> serde_json::Value {
     json!({"npm":{"state":"approval_available","reason":"Supported root npm lockfiles only; fresh clean report and explicit validation required."},
         "pnpm":{"state":if portal_adapter_enabled(Adapter::PnpmV9) {"approval_available"} else {"qualification_pending"},"adapter":"pnpmV9","platform":platform,"expectedVersion":pnpm_version,"enabled":portal_adapter_enabled(Adapter::PnpmV9),"reason":"Linux x64 root pnpm v9 requires an exact committed version pin, a reviewed local runtime and bundle, a complete fresh report, explicit trusted checks and signed application. Other platforms remain report-only."},
         "yarn":{"state":if portal_adapter_enabled(Adapter::YarnClassic) {"approval_available"} else {"qualification_pending"},"adapter":"yarnClassic","platform":platform,"expectedVersion":"1.22.22","enabled":portal_adapter_enabled(Adapter::YarnClassic),"reason":"Linux x64 root Yarn Classic 1.22.22 requires exact committed pin, reviewed local runtime and bundle, complete report, explicit trusted checks and signed apply. Berry and other platforms remain report-only."},
+        "yarnBerry":{"state":if portal_adapter_enabled(Adapter::YarnBerry) {"approval_available"} else {"qualification_pending"},"adapter":"yarnBerry","platform":platform,"expectedVersion":"4.19.0","enabled":portal_adapter_enabled(Adapter::YarnBerry),"reason":if portal_adapter_enabled(Adapter::YarnBerry) {"Linux x64 root Yarn Berry 4.19.0 metadata generation 10 requires exact committed pin, reviewed local runtime and bundle, fully verified public source/cache archives, frozen checks and signed apply."} else {"Yarn Berry remains report-only until exact production action qualification passes."}},
         "bun":{"state":if portal_adapter_enabled(Adapter::BunText) {"approval_available"} else {"qualification_pending"},"adapter":"bunText","platform":platform,"expectedVersion":"1.5.0","enabled":portal_adapter_enabled(Adapter::BunText),"reason":"Linux x64 root Bun 1.5.0 text lock v2 requires exact committed pin, reviewed local executable, complete report, explicit trusted checks and signed apply. Other platforms and lock kinds remain report-only."},
         "composer":{"state":"report_only","reason":"Linux public PSR archive and frozen install fixture passed; production source retrieval and host approval qualification pending."},
         "nuget":{"state":"report_only","reason":"Synthetic restore passed; repository package signature/revocation proof remains unverified."}})

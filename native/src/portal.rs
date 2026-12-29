@@ -1358,6 +1358,124 @@ mod tests {
     fn direct_linux_bun_production_actions() {
         direct_linux_node_production_actions(crate::upgrade::Adapter::BunText, "bun", "bun.lock");
     }
+    #[test]
+    #[ignore = "explicit owner-approved direct public Linux Berry production action qualification (test binary only)"]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn direct_linux_yarn_berry_production_actions() {
+        let adapter = crate::upgrade::Adapter::YarnBerry;
+        assert!(!crate::upgrade::portal_adapter_enabled(adapter));
+        crate::upgrade::with_berry_action_qualification(|| {
+            assert!(crate::upgrade::portal_adapter_enabled(adapter));
+            assert!(
+                std::thread::spawn(move || !crate::upgrade::portal_adapter_enabled(adapter))
+                    .join()
+                    .unwrap()
+            );
+            assert_eq!(
+                crate::upgrade::readiness()["yarnBerry"]["state"],
+                "approval_available"
+            );
+            direct_linux_node_production_actions(adapter, "yarn-berry", "yarn.lock");
+        });
+        assert!(!crate::upgrade::portal_adapter_enabled(adapter));
+    }
+    #[test]
+    #[ignore = "explicit Berry action qualification; captured local scope only, no network or runtime probe"]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn berry_action_scope_local_no_probe() {
+        use crate::{
+            composer, nuget, project, repository,
+            scan::{self, Lookup, Metadata, ScanLookups},
+            upgrade::Adapter,
+        };
+        use std::{fs, path::Path};
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/runtime-node-2026-12-24/yarn-berry");
+        let manifest = fs::read(fixture.join("before-manifest.json")).unwrap();
+        let lock = fs::read_to_string(fixture.join("before-yarn.lock")).unwrap();
+        assert!(lock.contains("version: 10"));
+        for qualified in [true, false] {
+            let t = tempfile::tempdir().unwrap();
+            let repo = t.path().join("repo");
+            fs::create_dir(&repo).unwrap();
+            fs::write(repo.join("package.json"), &manifest).unwrap();
+            fs::write(
+                repo.join("yarn.lock"),
+                if qualified {
+                    lock.clone()
+                } else {
+                    lock.replace("version: 10", "version: 8")
+                },
+            )
+            .unwrap();
+            for args in [
+                &["init", "-b", "main"][..],
+                &["config", "user.name", "Fixture"],
+                &["config", "user.email", "fixture@example.invalid"],
+                &["add", "package.json", "yarn.lock"],
+                &["commit", "-m", "synthetic Berry structural fixture"],
+            ] {
+                repository::git(&repo, args).unwrap();
+            }
+            let store = Store::new(&t.path().join("state")).unwrap();
+            let names = vec!["is-number".into(), "escape-string-regexp".into()];
+            let input:project::Input=serde_json::from_value(json!({"id":"synthetic","name":"Synthetic","repo":repo,"defaultBranch":"main","branches":["main"],"publicNpm":false,"allowedScopes":[],"publicYarnPackages":names})).unwrap();
+            let (binding, _) =
+                project::save(&store, input, false, "REGISTER PROJECT synthetic").unwrap();
+            let fetch = |name: &str| match name {
+                "is-number" => Ok(Metadata {
+                    versions: vec!["6.0.0".into(), "7.0.0".into()],
+                    latest: Some("7.0.0".into()),
+                    source: Some("synthetic public fixture".into()),
+                }),
+                "escape-string-regexp" => Ok(Metadata {
+                    versions: vec!["4.0.0".into()],
+                    latest: Some("4.0.0".into()),
+                    source: Some("synthetic public fixture".into()),
+                }),
+                _ => panic!("unexpected fixture name"),
+            };
+            let mut report = scan::scan_with_lookups(
+                &repo,
+                "main",
+                false,
+                ScanLookups {
+                    root: Lookup::None,
+                    composer: composer::Lookup::None,
+                    nested: Lookup::None,
+                    yarn: Lookup::Public {
+                        allowed_scopes: &names,
+                        fetch: &fetch,
+                    },
+                    bun: Lookup::None,
+                    nuget: nuget::Lookup::None,
+                },
+            )
+            .unwrap();
+            report.project = Some(binding);
+            let (scan_id, _) = approval::store_report(&store, report.clone()).unwrap();
+            let request = json!({"action":"upgrade_draft","project_id":"synthetic","branch":"main","scan_id":scan_id,"adapter":Adapter::YarnBerry,"selections":[{"id":"dependencies:is-number","target":"7.0.0"}]});
+            assert!(perform(&store, serde_json::from_value(request.clone()).unwrap()).is_err());
+            crate::upgrade::with_berry_action_qualification(|| {
+                let view =
+                    crate::upgrade::portal_flow::report_scope(&store, &scan_id, &report, true)
+                        .unwrap();
+                assert_eq!(view["adapter"], "yarnBerry");
+                assert_eq!(view["eligible"], qualified);
+                assert_eq!(
+                    perform(&store, serde_json::from_value(request.clone()).unwrap()).is_ok(),
+                    qualified
+                );
+            });
+            assert!(!crate::upgrade::portal_adapter_enabled(Adapter::YarnBerry));
+            assert!(
+                repository::git(&repo, &["status", "--porcelain"])
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        println!("BERRY_ACTION_LOCAL_SCOPE_NO_PROBE_OK");
+    }
     #[cfg(target_os = "linux")]
     fn direct_linux_node_production_actions(
         adapter: crate::upgrade::Adapter,
@@ -1390,7 +1508,7 @@ mod tests {
             repository::git(&repo, args).unwrap();
         }
         let store = Store::new(&tmp.path().join("state")).unwrap();
-        let profile: project::Input = serde_json::from_value(json!({"id":"synthetic","name":"Synthetic","repo":repo,"defaultBranch":"main","branches":["main"],"publicNpm":adapter==Adapter::PnpmV9,"allowedScopes":if adapter==Adapter::PnpmV9{vec!["is-number","escape-string-regexp"]}else{vec![]},"publicYarnPackages":if adapter==Adapter::YarnClassic{vec!["is-number","escape-string-regexp"]}else{vec![]},"publicBunPackages":if adapter==Adapter::BunText{vec!["is-number","escape-string-regexp"]}else{vec![]}})).unwrap();
+        let profile: project::Input = serde_json::from_value(json!({"id":"synthetic","name":"Synthetic","repo":repo,"defaultBranch":"main","branches":["main"],"publicNpm":adapter==Adapter::PnpmV9,"allowedScopes":if adapter==Adapter::PnpmV9{vec!["is-number","escape-string-regexp"]}else{vec![]},"publicYarnPackages":if matches!(adapter,Adapter::YarnClassic|Adapter::YarnBerry){vec!["is-number","escape-string-regexp"]}else{vec![]},"publicBunPackages":if adapter==Adapter::BunText{vec!["is-number","escape-string-regexp"]}else{vec![]}})).unwrap();
         project::save(&store, profile, false, "REGISTER PROJECT synthetic").unwrap();
         let (scan_id, report) = project::scan_project(&store, "synthetic", Some("main")).unwrap();
         assert!(
@@ -1436,6 +1554,7 @@ mod tests {
             match adapter {
                 Adapter::PnpmV9 => "PNPM",
                 Adapter::YarnClassic => "YARN_CLASSIC",
+                Adapter::YarnBerry => "YARN_BERRY",
                 Adapter::BunText => "BUN",
                 _ => unreachable!(),
             }
@@ -1453,7 +1572,7 @@ mod tests {
                 cfg!(all(target_os = "linux", target_arch = "x86_64"))
             );
         }
-        for name in ["composer", "nuget"] {
+        for name in ["composer", "nuget", "yarnBerry"] {
             assert_ne!(readiness[name]["state"], "approval_available");
         }
         for adapter in [

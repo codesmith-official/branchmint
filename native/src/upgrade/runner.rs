@@ -1441,8 +1441,7 @@ pub(super) fn resolve_cloud_berry_portal_fixture(
     let catalog: upgrade_pnpm::Catalog = serde_json::from_slice(include_bytes!(
         "../../tests/fixtures/runtime-node-2026-12-24/proofs.json"
     ))?;
-    let archive = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/ap/berry");
+    let archive = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ap/berry");
     let bundle = super::berry::BerryBundle::captured(&archive, &catalog)?;
     let routing = ResolveRouting::SyntheticBerry {
         bundle,
@@ -1926,8 +1925,7 @@ mod tests {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/runtime-node-2026-12-24");
         let catalog: upgrade_pnpm::Catalog =
             serde_json::from_slice(&fs::read(root.join("proofs.json")).unwrap()).unwrap();
-        let archive = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/ap/berry");
+        let archive = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ap/berry");
         let bundle = super::super::berry::BerryBundle::captured(&archive, &catalog).unwrap();
         let routing = ResolveRouting::SyntheticBerry {
             bundle,

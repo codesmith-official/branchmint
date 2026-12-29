@@ -42,7 +42,7 @@ impl Policy {
     pub(super) fn allowed(self, adapter: Adapter) -> bool {
         let known = matches!(
             adapter,
-            Adapter::PnpmV9 | Adapter::YarnClassic | Adapter::BunText
+            Adapter::PnpmV9 | Adapter::YarnClassic | Adapter::YarnBerry | Adapter::BunText
         );
         #[cfg(test)]
         if matches!(self, Self::Fixture)
@@ -69,7 +69,7 @@ impl Policy {
                                 .any(|q| q.adapter == adapter))
                 }
                 #[cfg(test)]
-                Self::Fixture => true,
+                Self::Fixture => adapter != Adapter::YarnBerry,
                 #[cfg(all(test, target_os = "linux"))]
                 Self::LinuxCandidate => matches!(
                     adapter,
@@ -133,10 +133,7 @@ impl Policy {
                 .is_some_and(|v| v.major == 9 && v.to_string() == identity.expected_version),
             Adapter::YarnClassic => identity.expected_version == "1.22.22",
             Adapter::BunText => identity.expected_version == "1.5.0",
-            #[cfg(all(test, target_os = "linux"))]
-            Adapter::YarnBerry if matches!(self, Self::LinuxCandidate) => {
-                identity.expected_version == "4.19.0"
-            }
+            Adapter::YarnBerry => identity.expected_version == "4.19.0",
             _ => false,
         };
         if !self.allowed(identity.adapter) || !version_supported || !identity_complete {
@@ -154,7 +151,7 @@ pub(crate) fn report_scope(
     report: &crate::scan::Report,
     source_current: bool,
 ) -> Option<Value> {
-    let (adapter, version, kind) = match report.ecosystem.as_str() {
+    let (mut adapter, version, mut kind) = match report.ecosystem.as_str() {
         "pnpm" => (Adapter::PnpmV9, "9.15.9", "pnpm-v9"),
         "yarn" => (Adapter::YarnClassic, "1.22.22", "yarn-classic-v1"),
         "bun" => (Adapter::BunText, "1.5.0", "bun-text-v2"),
@@ -211,15 +208,21 @@ pub(crate) fn report_scope(
     };
     value["lockKind"] = json!(actual_kind);
     if actual_kind == Some("yarn-berry") {
-        value["adapter"] = json!(Adapter::YarnBerry);
+        adapter = Adapter::YarnBerry;
+        kind = "yarn-berry";
+        value["adapter"] = json!(adapter);
         value["expectedVersion"] = json!("4.19.0");
-        value["reason"] =
-            json!("Yarn Berry remains report-only; separate archive qualification required");
-        return Some(value);
+        if !super::portal_adapter_enabled(adapter) {
+            value["reason"] = json!(
+                "Yarn Berry remains report-only; separate archive/action qualification required"
+            );
+            return Some(value);
+        }
     }
     let expected = match adapter {
         Adapter::PnpmV9 => "pnpm@9.15.9",
         Adapter::YarnClassic => "yarn@1.22.22",
+        Adapter::YarnBerry => "yarn@4.19.0",
         Adapter::BunText => "bun@1.5.0",
         _ => "",
     };
