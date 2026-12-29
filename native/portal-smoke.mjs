@@ -52,14 +52,15 @@ try {
  assert.equal(readiness.npm.state,'approval_available');
  for(const name of ['pnpm','yarn','bun','composer','nuget'])assert.notEqual(readiness[name].state,'approval_available');
  assert.equal((await req({action:'upgrade_readiness'},false)).status,403);
- assert.equal((await req({action:'upgrade_runtime_preview',project_id:'fixture',intent_id:'missing'})).status,400);
+ assert.equal((await req({action:'upgrade_runtime_preview',project_id:'fixture',intent_id:'missing'})).status,422);
+ assert.equal((await req({action:'upgrade_runtime_preview',project_id:'fixture',branch:'main',intent_id:'missing'})).status,400);
  for(const adapter of ['pnpmV9','yarnClassic','yarnBerry','bunText','composerRoot']){
-   const blocked=await req({action:'upgrade_draft',project_id:'fixture',scan_id:'missing',adapter,selections:[]});
+   const blocked=await req({action:'upgrade_draft',project_id:'fixture',branch:'main',scan_id:'missing',adapter,selections:[]});
    assert.equal(blocked.status,400);
-   assert.match((await blocked.json()).error,/report-only/);
+   assert.match((await blocked.json()).error,/manager qualification/);
  }
- assert.equal((await req({action:'upgrade_reopen',project_id:'fixture',candidate_id:'missing'})).status,400);
- assert.equal((await req({action:'upgrade_recover',project_id:'fixture',receipt_id:'missing',confirmation:'RECOVER CANDIDATE missing'})).status,400);
+ assert.equal((await req({action:'upgrade_reopen',project_id:'fixture',branch:'main',candidate_id:'missing'})).status,400);
+ assert.equal((await req({action:'upgrade_recover',project_id:'fixture',branch:'main',receipt_id:'missing',confirmation:'RECOVER CANDIDATE missing'})).status,400);
  // Release checks are separate local permission, no network in this fixture.
  const update=await call({action:'plugin_release_status'});assert.equal(update.enabled,false);assert.equal(update.outcome,'never_checked');
  assert.equal((await req({action:'plugin_release_status'},false)).status,403);

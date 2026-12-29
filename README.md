@@ -388,3 +388,7 @@ Yarn Classic v1 and supported Berry metadata 4/6/8/10 locks, Bun text lockfile v
 ## Alpha.8: local npm registry workflow
 
 Alpha.8 adds explicit, review-bound native npm version discovery and selected exact-version updates using supported local HTTPS registry/token configuration. It does not perform scheduled private lookups or automatically apply changes. See [Local npm registry workflow and limits](docs/LOCAL-NPM-REGISTRY.md) for setup, credential handling, exact diff, trusted checks and recovery. Additional package managers remain report-only in the production plugin.
+
+## Development qualification (not released)
+
+The staged source includes dormant exact local-runtime and branch-operation review for additional package managers. Production upgrade availability remains unchanged from Alpha.8 while Linux direct pnpm qualification is tested. The synthetic fixtures do not activate an adapter or certify arbitrary runtime publishers.

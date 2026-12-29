@@ -281,7 +281,7 @@ fn composer_rows<'a>(
     }
     Ok(rows)
 }
-fn derive(
+pub(super) fn derive(
     store: &Store,
     scan_id: &str,
     adapter: Adapter,
@@ -389,7 +389,7 @@ pub fn record_intent(
     let id = store.put(UPGRADE_INTENTS, &plan)?;
     Ok((id, plan))
 }
-fn fresh(store: &Store, id: &str, check_time: bool) -> Result<Intent> {
+pub(super) fn fresh(store: &Store, id: &str, check_time: bool) -> Result<Intent> {
     let plan: Intent = store.get(UPGRADE_INTENTS, id)?;
     if plan.schema != SCHEMA
         || plan.created_at_ms > plan.expires_at_ms
@@ -819,11 +819,11 @@ mod tests {
         let opened = super::super::runner::open_prepared(&store, &persisted).unwrap();
         assert_eq!(opened.review_id, review_id);
         assert_eq!(opened.manifest, nm);
-        let view = upgrade::prepared_view(&store, "fixture", &persisted).unwrap();
+        let view = upgrade::prepared_view(&store, "fixture", "main", &persisted).unwrap();
         assert_eq!(view["candidateId"], persisted);
         assert_eq!(view["canApply"], false);
         assert!(view.get("manifest").is_none() && view.get("lock").is_none());
-        assert!(upgrade::prepared_view(&store, "other", &persisted).is_err());
+        assert!(upgrade::prepared_view(&store, "other", "main", &persisted).is_err());
         assert!(
             opened
                 .approve_application(&store, "APPROVE CANDIDATE fake")

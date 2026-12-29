@@ -15,7 +15,13 @@ use std::{
 pub(crate) struct FileLease(fs::File);
 impl FileLease {
     pub(crate) fn acquire(file: fs::File, busy: &'static str) -> Result<Self> {
-        file.try_lock().map_err(|_| busy)?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => {
+                return Err(std::io::Error::new(ErrorKind::WouldBlock, busy).into());
+            }
+            Err(fs::TryLockError::Error(e)) => return Err(e.into()),
+        }
         Ok(Self(file))
     }
 }
@@ -82,9 +88,20 @@ fn hex_to_bytes(s: &str) -> Option<Vec<u8>> {
         .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
         .collect()
 }
+fn redirected_state_metadata(m: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        m.file_type().is_symlink() || m.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        m.file_type().is_symlink()
+    }
+}
 fn check_dir(dir: &Path) -> Result<()> {
     let m = fs::symlink_metadata(dir)?;
-    if !m.is_dir() || m.file_type().is_symlink() || dunce::canonicalize(dir)? != dir {
+    if !m.is_dir() || redirected_state_metadata(&m) || dunce::canonicalize(dir)? != dir {
         return Err("Unsafe native state directory".into());
     }
     #[cfg(unix)]
@@ -115,7 +132,7 @@ fn mkdir_private(dir: &Path) -> Result<()> {
 fn read_regular(path: &Path) -> Result<Vec<u8>> {
     let m = fs::symlink_metadata(path)?;
     if !m.is_file()
-        || m.file_type().is_symlink()
+        || redirected_state_metadata(&m)
         || dunce::canonicalize(path)? != path
         || m.len() > LIMIT as u64
     {
@@ -221,6 +238,33 @@ impl Store {
         mac.update(&canonical(&(SCHEMA, kind, id, body))?);
         Ok(mac)
     }
+    /// Same deterministic artifact identity as put; no file creation.
+    pub(crate) fn prospective_id<T: Serialize>(kind: &str, body: &T) -> Result<String> {
+        if !KINDS.contains(&kind) {
+            return Err("Invalid native artifact kind".into());
+        }
+        Self::id(kind, body)
+    }
+
+    /// Only genuine absence is false; corruption/access errors propagate.
+    pub(crate) fn artifact_present(&self, kind: &str, id: &str) -> Result<bool> {
+        let p = self.file(kind, id)?;
+        match fs::symlink_metadata(&p) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e.into()),
+            Ok(m) => {
+                if !m.is_file()
+                    || redirected_state_metadata(&m)
+                    || dunce::canonicalize(&p)? != p
+                    || m.len() > LIMIT as u64
+                {
+                    return Err("Unsafe native artifact".into());
+                }
+                Ok(true)
+            }
+        }
+    }
+
     pub(crate) fn put<T: Serialize + Clone>(&self, kind: &str, body: &T) -> Result<String> {
         if !KINDS.contains(&kind) {
             return Err("Invalid native artifact kind".into());
@@ -259,8 +303,10 @@ impl Store {
     pub(crate) fn journal_tokens(&self) -> Result<Vec<String>> {
         check_dir(&self.root)?;
         let base = self.root.join("run-data");
-        if !base.try_exists()? {
-            return Ok(Vec::new());
+        match fs::symlink_metadata(&base) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e.into()),
+            Ok(_) => {}
         }
         check_dir(&base)?;
         let mut tokens = Vec::new();
@@ -269,9 +315,13 @@ impl Store {
             let name = entry.file_name();
             if let Some(token) = name.to_str().filter(|n| valid_id(n)) {
                 check_dir(&entry.path())?;
-                if entry.path().join("apply-journal").try_exists()? {
-                    self.journal_dir(token, false)?;
-                    tokens.push(token.to_owned());
+                match fs::symlink_metadata(entry.path().join("apply-journal")) {
+                    Err(e) if e.kind() == ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                    Ok(_) => {
+                        self.journal_dir(token, false)?;
+                        tokens.push(token.to_owned());
+                    }
                 }
             }
         }
@@ -317,6 +367,17 @@ impl Store {
         create_private(&file.with_extension("used"), b"consumed\n")
             .map_err(|_| "Additional approval already used".into())
     }
+    /// A missing marker is unconsumed; invalid marker is not missing.
+    pub(crate) fn upgrade_receipt_consumed(&self, id: &str) -> Result<bool> {
+        let path = self.file(UPGRADE_RECEIPTS, id)?.with_extension("used");
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e.into()),
+            Ok(_) => {}
+        }
+        self.verify_upgrade_consumed(id)?;
+        Ok(true)
+    }
     pub(crate) fn verify_upgrade_consumed(&self, id: &str) -> Result<()> {
         let path = self.file(UPGRADE_RECEIPTS, id)?.with_extension("used");
         if read_regular(&path)? != b"consumed\n" {
@@ -329,6 +390,18 @@ impl Store {
         read_regular(&file)?;
         create_private(&file.with_extension("used"), b"consumed\n")
             .map_err(|_| "Resolver consent already used".into())
+    }
+    pub(crate) fn upgrade_prepare_consumed(&self, id: &str) -> Result<bool> {
+        let path = self
+            .file(UPGRADE_PREPARE_RECEIPTS, id)?
+            .with_extension("used");
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e.into()),
+            Ok(_) => {}
+        }
+        self.verify_upgrade_prepare_consumed(id)?;
+        Ok(true)
     }
     pub(crate) fn verify_upgrade_prepare_consumed(&self, id: &str) -> Result<()> {
         let path = self
@@ -405,6 +478,25 @@ impl Store {
 }
 
 impl Store {
+    pub(crate) fn journal_exists(&self, token: &str) -> Result<bool> {
+        if !valid_id(token) {
+            return Err("Invalid run artifact token".into());
+        }
+        check_dir(&self.root)?;
+        let base = self.root.join("run-data");
+        check_dir(&base)?;
+        let run = base.join(token);
+        check_dir(&run)?;
+        let journal = run.join("apply-journal");
+        match fs::symlink_metadata(&journal) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e.into()),
+            Ok(_) => {
+                check_dir(&journal)?;
+                Ok(true)
+            }
+        }
+    }
     pub(crate) fn journal_dir(&self, token: &str, create: bool) -> Result<PathBuf> {
         if !valid_id(token) {
             return Err("Invalid run artifact token".into());
@@ -534,6 +626,9 @@ impl Store {
                 | "history"
                 | "checkpoints"
                 | "upgrade-transactions"
+                | "upgrade-portal-intents"
+                | "upgrade-portal-candidates"
+                | "upgrade-portal-branches"
         ) || name.is_empty()
             || name.len() > 64
             || !name
@@ -564,8 +659,30 @@ impl Store {
         {
             return Err(e);
         }
-        read_regular(path)?;
+        // Windows locks are mandatory: reading even an empty held lock file
+        // returns ERROR_LOCK_VIOLATION before try_lock can report WouldBlock.
+        // The lock file has no data payload. Check its exact regular, private,
+        // canonical empty metadata before opening; then classify the real lock.
+        let m = fs::symlink_metadata(path)?;
+        if !m.is_file()
+            || redirected_state_metadata(&m)
+            || dunce::canonicalize(path)? != path
+            || m.len() != 0
+        {
+            return Err("Unsafe or nonempty named operation lock".into());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if m.permissions().mode() & 0o077 != 0 {
+                return Err("Named operation lock must be private".into());
+            }
+        }
         let f = fs::OpenOptions::new().read(true).write(true).open(path)?;
+        let opened = f.metadata()?;
+        if !opened.is_file() || redirected_state_metadata(&opened) || opened.len() != 0 {
+            return Err("Named operation lock changed".into());
+        }
         FileLease::acquire(f, "Named state is being updated concurrently")
     }
 
@@ -580,8 +697,10 @@ impl Store {
         name: &str,
     ) -> Result<Option<(String, T)>> {
         let (path, _) = self.named_paths(kind, name)?;
-        if !path.try_exists()? {
-            return Ok(None);
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+            Ok(_) => {}
         }
         let envelope: Envelope<T> = serde_json::from_slice(&read_regular(&path)?)?;
         let domain = Self::named_domain(kind, name);

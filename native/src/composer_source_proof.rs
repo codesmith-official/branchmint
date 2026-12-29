@@ -113,7 +113,7 @@ impl ObjectKind {
 pub struct RawObjects {
     pub objects: BTreeMap<(ObjectKind, String), Vec<u8>>,
 }
-fn git_hash(git: &Path, expected_git_sha256: &str, kind: ObjectKind, raw: &[u8]) -> Result<String> {
+fn check_git(git: &Path, expected_git_sha256: &str) -> Result<()> {
     if !git.is_absolute()
         || git.canonicalize()? != git
         || !git.is_file()
@@ -122,12 +122,13 @@ fn git_hash(git: &Path, expected_git_sha256: &str, kind: ObjectKind, raw: &[u8])
     {
         return Err("Explicit trusted Git executable identity changed".into());
     }
-    let empty = tempfile::tempdir()?;
-    let mut child = Command::new(git)
-        .args(["hash-object", "-t", kind.text(), "--stdin"])
-        .current_dir(empty.path())
+    Ok(())
+}
+fn hash_git_command(git: &Path, repo: &Path) -> Command {
+    let mut cmd = Command::new(git);
+    cmd.current_dir(repo)
         .env_clear()
-        .env("HOME", empty.path())
+        .env("HOME", repo)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env(
             "GIT_CONFIG_GLOBAL",
@@ -135,7 +136,51 @@ fn git_hash(git: &Path, expected_git_sha256: &str, kind: ObjectKind, raw: &[u8])
         )
         .env("GIT_NO_REPLACE_OBJECTS", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_DEFAULT_HASH", "sha1")
+        .env("GIT_DEFAULT_HASH", "sha1");
+    cmd
+}
+/// Git Windows 2.56.1 strict tree hashing can crash outside any repository
+/// on ordinary trees containing .gitattributes. Use an empty, no-template
+/// SHA1 repository for strict object validation, never --literally or -w.
+fn hash_repository(git: &Path, expected_git_sha256: &str) -> Result<tempfile::TempDir> {
+    check_git(git, expected_git_sha256)?;
+    let repo = tempfile::tempdir()?;
+    let mut child = hash_git_command(git, repo.path())
+        .args([
+            "init",
+            "--bare",
+            "--object-format=sha1",
+            "--template=",
+            "-q",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let status = match child.wait_timeout(Duration::from_secs(10))? {
+        Some(s) => s,
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Git hash context creation timeout".into());
+        }
+    };
+    if !status.success() {
+        return Err("Git hash context creation failed".into());
+    }
+    check_git(git, expected_git_sha256)?;
+    Ok(repo)
+}
+fn git_hash(
+    git: &Path,
+    expected_git_sha256: &str,
+    repo: &Path,
+    kind: ObjectKind,
+    raw: &[u8],
+) -> Result<String> {
+    check_git(git, expected_git_sha256)?;
+    let mut child = hash_git_command(git, repo)
+        .args(["hash-object", "-t", kind.text(), "--stdin"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -172,6 +217,7 @@ fn git_hash(git: &Path, expected_git_sha256: &str, kind: ObjectKind, raw: &[u8])
 struct Verifier<'a> {
     git: &'a Path,
     git_sha: &'a str,
+    hash_repo: &'a Path,
     objects: &'a RawObjects,
     deadline: Instant,
     used: BTreeSet<(ObjectKind, String)>,
@@ -203,7 +249,7 @@ impl Verifier<'_> {
         if self.bytes > MAX_BYTES {
             return Err("Git object verification bytes exceed cap".into());
         }
-        if git_hash(self.git, self.git_sha, kind, raw)? != id {
+        if git_hash(self.git, self.git_sha, self.hash_repo, kind, raw)? != id {
             return Err("Raw Git object hash mismatch".into());
         }
         self.used.insert(key);
@@ -305,9 +351,11 @@ pub fn verify_archive(
     {
         return Err("Raw object catalogue exceeds bounds".into());
     }
+    let hash_repo = hash_repository(git, git_sha256)?;
     let mut v = Verifier {
         git,
         git_sha: git_sha256,
+        hash_repo: hash_repo.path(),
         objects: raw,
         deadline: Instant::now() + VERIFY_TIMEOUT,
         used: BTreeSet::new(),

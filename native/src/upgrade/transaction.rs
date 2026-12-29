@@ -478,6 +478,161 @@ fn verify_receipt(
     target_paths(&review.target)?;
     Ok((receipt, review, validation))
 }
+/// A missing branch index may not silently ignore older signed receipts.
+pub(super) fn legacy_receipt_exists_for_branch(
+    store: &Store,
+    project_id: &str,
+    branch: &str,
+) -> Result<bool> {
+    let ids = store.artifact_ids(UPGRADE_RECEIPTS)?;
+    if ids.len() > 4096 {
+        return Err("Application receipt inventory exceeds review bound".into());
+    }
+    for id in ids {
+        let (_, review, _) = verify_receipt(store, &id, false)?;
+        if review.scope.branch == branch
+            && review
+                .intent
+                .as_ref()
+                .is_some_and(|b| b.project.id == project_id)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Enumerate signed receipts for the exact preparation intent. A corrupt or
+/// ambiguous receipt inventory must block retirement, not be treated as absent.
+pub(super) fn portal_receipts_for_intent(
+    store: &Store,
+    intent_id: &str,
+    project: &crate::project::Binding,
+    branch: &str,
+    checked_now: u64,
+) -> Result<Vec<(String, String, String, &'static str)>> {
+    let ids = store.artifact_ids(UPGRADE_RECEIPTS)?;
+    if ids.len() > 4096 {
+        return Err("Application receipt inventory exceeds review bound".into());
+    }
+    let mut found = Vec::new();
+    for id in ids {
+        let (receipt, review, _) = verify_receipt(store, &id, false)?;
+        let Some(binding) = review.intent.as_ref() else {
+            continue;
+        };
+        if binding.intent_id != intent_id {
+            continue;
+        }
+        if &binding.project != project || review.scope.branch != branch {
+            return Err("Signed receipt scope mismatch".into());
+        }
+        let status = portal_receipt_status_at(
+            store,
+            &project.id,
+            branch,
+            &receipt.review_id,
+            &receipt.validation_id,
+            &id,
+            Some(checked_now),
+        )?;
+        found.push((id, receipt.review_id, receipt.validation_id, status));
+    }
+    Ok(found)
+}
+
+fn unconsumed_receipt_phase(
+    issued: u64,
+    expires: u64,
+    now: u64,
+    has_journal: bool,
+) -> Result<&'static str> {
+    if has_journal {
+        return Err("Unconsumed approval has unexpected application journal".into());
+    }
+    if now < issued || expires <= issued {
+        return Err("Verified receipt expiry unavailable; check system clock".into());
+    }
+    Ok(if now < expires { "approved" } else { "expired" })
+}
+
+/// Read durable signed application phase without current runtime or source freshness.
+/// This never authorizes a write; recovery checks exact original scope.
+pub(super) fn portal_receipt_status(
+    store: &Store,
+    project_id: &str,
+    branch: &str,
+    review_id: &str,
+    validation_id: &str,
+    receipt_id: &str,
+) -> Result<&'static str> {
+    // Historical consumed recovery does not need to read the wall-clock.
+    portal_receipt_status_at(
+        store,
+        project_id,
+        branch,
+        review_id,
+        validation_id,
+        receipt_id,
+        None,
+    )
+}
+
+fn portal_receipt_status_at(
+    store: &Store,
+    project_id: &str,
+    branch: &str,
+    review_id: &str,
+    validation_id: &str,
+    receipt_id: &str,
+    checked_now: Option<u64>,
+) -> Result<&'static str> {
+    let (r, review, _) = verify_receipt(store, receipt_id, false)?;
+    if r.review_id != review_id
+        || r.validation_id != validation_id
+        || review.scope.branch != branch
+        || review.intent.as_ref().map(|b| b.project.id.as_str()) != Some(project_id)
+    {
+        return Err("Approval belongs to a different reviewed project, branch or candidate".into());
+    }
+    if !store.upgrade_receipt_consumed(receipt_id)? {
+        return unconsumed_receipt_phase(
+            r.issued_at_ms,
+            r.expires_at_ms,
+            match checked_now {
+                Some(now) => now,
+                None => approval::now_ms()?,
+            },
+            store.journal_exists(&r.token)?,
+        );
+    }
+    // Core seals the journal before writing either target file.
+    // An absent/unsealed journal cannot authorize replay or recovery.
+    if !store.journal_exists(&r.token)? {
+        return Ok("consumed_unsealed");
+    }
+    if store
+        .open_journal::<Journal>(&r.token, "journal")?
+        .is_none()
+    {
+        return Ok("consumed_unsealed");
+    }
+    let (journal_id, _) = checked_journal(store, receipt_id, &r, &review)?;
+    let Some((_, outcome)) = store.open_journal::<Outcome>(&r.token, "outcome")? else {
+        return Ok("recovery_required");
+    };
+    if outcome.schema != SCHEMA
+        || outcome.journal_id != journal_id
+        || outcome.receipt_id != receipt_id
+    {
+        return Err("Invalid signed recovery outcome".into());
+    }
+    match outcome.status.as_str() {
+        "applied" => Ok("applied_local"),
+        "rolled_back" => Ok("rolled_back"),
+        _ => Err("Unknown signed recovery outcome".into()),
+    }
+}
 fn temporary(j: &Journal, n: usize, recovery: bool) -> String {
     format!(
         ".branchmint-v1-{}-{}{}",
@@ -872,12 +1027,15 @@ pub fn recover_bound_candidate(store: &Store, receipt_id: &str, confirmation: &s
 pub(crate) fn recover_for_project(
     store: &Store,
     project_id: &str,
+    branch: &str,
     receipt_id: &str,
     confirmation: &str,
 ) -> Result<()> {
     let (_, review, _) = verify_receipt(store, receipt_id, false)?;
-    if review.intent.as_ref().map(|b| b.project.id.as_str()) != Some(project_id) {
-        return Err("Recovery does not belong to selected project".into());
+    if review.intent.as_ref().map(|b| b.project.id.as_str()) != Some(project_id)
+        || review.scope.branch != branch
+    {
+        return Err("Recovery does not belong to selected project and branch".into());
     }
     // Recovery must survive changes to consent, runtime availability and expiry.
     recover_bound_candidate(store, receipt_id, confirmation)
@@ -1278,5 +1436,24 @@ mod tests {
         assert_ne!(a.review.scope.repo, b.review.scope.repo);
         let q = Qualification::fixture(&a.review, true, false);
         assert!(record_validation(&b.store, &b.review_id, &b.input(), &q).is_err());
+    }
+}
+
+#[cfg(test)]
+mod branch_retirement_receipt_tests {
+    use super::unconsumed_receipt_phase;
+    #[test]
+    fn approved_or_expired_unconsumed_journal_and_backward_clock_are_invalid() {
+        assert_eq!(
+            unconsumed_receipt_phase(10, 20, 11, false).unwrap(),
+            "approved"
+        );
+        assert_eq!(
+            unconsumed_receipt_phase(10, 20, 20, false).unwrap(),
+            "expired"
+        );
+        assert!(unconsumed_receipt_phase(10, 20, 11, true).is_err());
+        assert!(unconsumed_receipt_phase(10, 20, 21, true).is_err());
+        assert!(unconsumed_receipt_phase(10, 20, 9, false).is_err());
     }
 }

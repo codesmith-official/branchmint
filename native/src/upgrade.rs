@@ -15,6 +15,9 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 mod berry;
 pub mod intent;
+#[cfg(target_os = "linux")]
+mod local_runtime_linux;
+pub(crate) mod portal_flow;
 pub mod runner;
 pub mod transaction;
 /// Release qualification is deliberately a source-controlled gate, not a user
@@ -28,38 +31,66 @@ pub(crate) fn adapter_enabled(adapter: Adapter) -> bool {
         | Adapter::BunText => false,
     }
 }
+pub(crate) fn portal_adapter_enabled(adapter: Adapter) -> bool {
+    portal_flow::Policy::Production.allowed(adapter)
+}
 pub(crate) fn readiness() -> serde_json::Value {
     use serde_json::json;
+    let (pnpm_platform, pnpm_version) = if cfg!(target_os = "linux") {
+        ("linux", "9.x")
+    } else {
+        ("windows", "9.15.9")
+    };
     json!({"npm":{"state":"approval_available","reason":"Supported root npm lockfiles only; fresh clean report and explicit validation required."},
-        "pnpm":{"state":"qualification_pending","reason":"Pinned Linux pnpm fixture passed; production source, host and approval qualification pending."},
-        "yarn":{"state":"qualification_pending","reason":"Linux Classic and Berry fixtures passed; production source/archive and host approval qualification pending."},
-        "bun":{"state":"qualification_pending","reason":"Pinned Linux Bun fixture passed; production source, host and approval qualification pending."},
+        "pnpm":{"state":if portal_adapter_enabled(Adapter::PnpmV9) {"approval_available"} else {"qualification_pending"},"adapter":"pnpmV9","platform":pnpm_platform,"expectedVersion":pnpm_version,"enabled":portal_adapter_enabled(Adapter::PnpmV9),"reason":"Exact installed local pnpm v9 runtime, complete root report and explicit trusted validation required; platform qualification pending until verified."},
+        "yarn":{"state":if portal_adapter_enabled(Adapter::YarnClassic) {"approval_available"} else {"qualification_pending"},"adapter":"yarnClassic","platform":"windows","expectedVersion":"1.22.22","enabled":portal_adapter_enabled(Adapter::YarnClassic),"reason":"Exact pinned Windows Yarn Classic path requires signed host acceptance; Berry remains report-only."},
+        "bun":{"state":if portal_adapter_enabled(Adapter::BunText) {"approval_available"} else {"qualification_pending"},"adapter":"bunText","platform":"windows","expectedVersion":"1.5.0","enabled":portal_adapter_enabled(Adapter::BunText),"reason":"Exact pinned Windows Bun path requires signed host and end-user acceptance."},
         "composer":{"state":"report_only","reason":"Linux public PSR archive and frozen install fixture passed; production source retrieval and host approval qualification pending."},
         "nuget":{"state":"report_only","reason":"Synthetic restore passed; repository package signature/revocation proof remains unverified."}})
 }
 pub(crate) fn prepared_view(
     store: &Store,
     project_id: &str,
+    branch: &str,
     candidate_id: &str,
 ) -> Result<serde_json::Value> {
-    let candidate = runner::open_prepared(store, candidate_id)?;
-    let binding = candidate
-        .review
-        .intent
-        .as_ref()
-        .ok_or("Unbound candidate")?;
-    if binding.project.id != project_id {
-        return Err("Candidate does not belong to selected project".into());
+    let signed_scope = runner::prepared_scope(store, candidate_id)?;
+    let binding = signed_scope.intent.as_ref().ok_or("Unbound candidate")?;
+    if binding.project.id != project_id || signed_scope.scope.branch != branch {
+        return Err("Candidate does not belong to selected project and branch".into());
     }
     let (current, _) = crate::project::get(store, project_id)?;
     if current != binding.project {
         return Err("Project configuration changed; recheck".into());
     }
+    let candidate = runner::open_prepared(store, candidate_id)?;
+    if candidate.review != signed_scope {
+        return Err("Signed candidate scope changed".into());
+    }
+    let validation = candidate
+        .validation_id
+        .as_deref()
+        .map(|id| store.get::<transaction::Validation>(crate::state::UPGRADE_VALIDATIONS, id))
+        .transpose()?;
+    let (can_approve, can_apply) = portal_flow::capabilities(store, project_id, branch, &candidate);
+    // Never expose command output or a raw runtime/OS error through the portal.
+    let note = match candidate.status.as_str() {
+        "validation_failed" => Some(
+            "Trusted baseline or candidate validation failed. No repository files were changed.",
+        ),
+        "blocked_composer_archive_provenance" => Some(
+            "Verified package archive provenance is required. This manager remains report-only.",
+        ),
+        "not_run" => {
+            Some("Trusted project checks were not authorized. The candidate cannot be applied.")
+        }
+        _ => None,
+    };
     Ok(
         serde_json::json!({"candidateId":candidate.id,"reviewId":candidate.review_id,
-        "review":candidate.review,"status":candidate.status,"note":candidate.note,
-        "validationId":candidate.validation_id,
-        "canApply":adapter_enabled(candidate.review.target.adapter)&&candidate.validation_id.is_some()}),
+        "review":candidate.review,"status":candidate.status,"note":note,
+        "validationId":candidate.validation_id,"validation":validation,
+        "canApprove":can_approve,"canApply":can_apply}),
     )
 }
 

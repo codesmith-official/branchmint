@@ -58,10 +58,98 @@ impl RuntimeIdentity {
     }
 }
 
+/// Reject network/device/drive-relative and ADS spellings before *any* path IO.
+/// On Windows a drive-letter path may still be mapped: the production portal
+/// must remain closed until independent local fixed-drive verification exists.
+#[cfg(windows)]
+fn unsafe_windows_component(name: &str) -> bool {
+    if name.is_empty() || name.ends_with(['.', ' ']) || name.contains(':') {
+        return true;
+    }
+    let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
+    if matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
+        return true;
+    }
+    ["COM", "LPT"].iter().any(|p| {
+        stem.strip_prefix(p).is_some_and(|n| {
+            matches!(
+                n,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+    })
+}
+fn lexical_runtime_path(path: &Path) -> bool {
+    #[cfg(not(windows))]
+    {
+        path.is_absolute()
+    }
+    #[cfg(windows)]
+    {
+        if !path.is_absolute() {
+            return false;
+        }
+        use std::path::{Component, Prefix};
+        if !matches!(path.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_)))
+        {
+            return false;
+        }
+        if path.components().any(|c| {
+            matches!(c, Component::ParentDir)
+                || matches!(c,Component::Normal(n) if unsafe_windows_component(&n.to_string_lossy()))
+        }) {
+            return false;
+        }
+        true
+    }
+}
+fn redirected(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_type().is_symlink() || meta.file_attributes() & 0x400 != 0 // FILE_ATTRIBUTE_REPARSE_POINT
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
+}
+/// Never traverse a Windows junction/reparse component via canonicalize.
+/// Does not prove drive type; no production caller permitted yet.
+fn safe_runtime_components(path: &Path) -> Result<()> {
+    if !lexical_runtime_path(path) {
+        return Err("Unsupported nonlocal or redirected runtime path".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::path::Component;
+        let mut current = PathBuf::new();
+        for component in path.components() {
+            current.push(component.as_os_str());
+            if matches!(component, Component::Normal(_))
+                && redirected(&fs::symlink_metadata(&current)?)
+            {
+                return Err("Redirected runtime path component".into());
+            }
+        }
+    }
+    Ok(())
+}
 fn regular(path: &Path, repo: &Path) -> Option<PathBuf> {
+    safe_runtime_components(path).ok()?;
+    #[cfg(target_os = "linux")]
+    let p = super::local_runtime_linux::LocalMounts::load()
+        .ok()?
+        .resolve_regular(path)
+        .ok()?;
+    #[cfg(not(target_os = "linux"))]
     let p = dunce::canonicalize(path).ok()?;
+    safe_runtime_components(&p).ok()?;
     let m = fs::symlink_metadata(&p).ok()?;
-    if !p.is_absolute() || p.starts_with(repo) || !m.is_file() || m.file_type().is_symlink() {
+    if p.starts_with(repo) || !m.is_file() || redirected(&m) {
         return None;
     }
     Some(p)
@@ -69,7 +157,7 @@ fn regular(path: &Path, repo: &Path) -> Option<PathBuf> {
 fn dirs() -> Result<Vec<PathBuf>> {
     Ok(
         env::split_paths(&env::var_os("PATH").ok_or("Installed runtime PATH unavailable")?)
-            .filter(|p| p.is_absolute())
+            .filter(|p| lexical_runtime_path(p))
             .collect(),
     )
 }
@@ -78,7 +166,7 @@ fn find_named(paths: &[PathBuf], repo: &Path, name: &str) -> Result<PathBuf> {
         .iter()
         .find_map(|p| regular(&p.join(name), repo))
         .ok_or_else(|| {
-            "Required installed executable not found; no bootstrap/install performed".into()
+            "Required installed executable not found on a supported local path; no bootstrap/install performed".into()
         })
 }
 fn js_entry(paths: &[PathBuf], repo: &Path, manager: &str, entry: &str) -> Result<PathBuf> {
@@ -386,15 +474,23 @@ impl Runtime {
         }
         match self.adapter {
             Adapter::PnpmV9 => [
-                "install",
+                "update",
+                "--save-exact",
                 "--lockfile-only",
                 "--ignore-scripts",
                 "--ignore-pnpmfile",
                 "--registry=https://registry.npmjs.org/",
                 "--reporter=append-only",
             ]
+            .into_iter()
             .map(str::to_owned)
-            .to_vec(),
+            .chain(
+                intent
+                    .changes
+                    .iter()
+                    .map(|c| format!("{}@{}", c.name, c.target)),
+            )
+            .collect(),
             Adapter::YarnClassic => [
                 "install",
                 "--ignore-scripts",
@@ -523,9 +619,12 @@ impl OwnedProofs {
 fn fingerprint_file(path: &Path) -> Result<String> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
+    if !lexical_runtime_path(path) {
+        return Err("Unsupported nonlocal runtime identity path".into());
+    }
     let meta = fs::symlink_metadata(path)?;
     if !meta.is_file()
-        || meta.file_type().is_symlink()
+        || redirected(&meta)
         || meta.len() > 256 * 1024 * 1024
         || dunce::canonicalize(path)? != path
     {
@@ -555,11 +654,13 @@ fn fingerprint_file(path: &Path) -> Result<String> {
 /// entrypoint which may import editable modules. No symlinks/redirects,
 /// portable relative paths and bounded file count/bytes.
 fn bundle_fingerprint(root: &Path, manager: &str, version: &str) -> Result<(String, usize)> {
+    safe_runtime_components(root)?;
     let root = dunce::canonicalize(root)?;
+    safe_runtime_components(&root)?;
     let package = root.join("package.json");
     let metadata = fs::symlink_metadata(&package)?;
     if !metadata.is_file()
-        || metadata.file_type().is_symlink()
+        || redirected(&metadata)
         || metadata.len() > 1024 * 1024
         || dunce::canonicalize(&package)? != package
     {
@@ -597,7 +698,10 @@ fn bundle_fingerprint(root: &Path, manager: &str, version: &str) -> Result<(Stri
             if count > 20000 {
                 return Err("Installed manager bundle entry limit".into());
             }
-            if meta.file_type().is_symlink() || dunce::canonicalize(&path)? != path {
+            if redirected(&meta)
+                || !lexical_runtime_path(&path)
+                || dunce::canonicalize(&path)? != path
+            {
                 return Err("Installed manager bundle contains redirected entry".into());
             }
             let relative = path
@@ -641,6 +745,19 @@ fn bundle_fingerprint(root: &Path, manager: &str, version: &str) -> Result<(Stri
 }
 impl Runtime {
     fn identity(&self) -> Result<RuntimeIdentity> {
+        #[cfg(target_os = "linux")]
+        let local_mounts = {
+            let mounts = super::local_runtime_linux::LocalMounts::load()?;
+            if mounts.resolve_regular(&self.exe)? != self.exe {
+                return Err("Installed executable local path changed".into());
+            }
+            if let Some(entry) = self.entry.as_ref()
+                && mounts.resolve_regular(entry)? != *entry
+            {
+                return Err("Installed manager entry local path changed".into());
+            }
+            mounts
+        };
         let executable_sha256 = fingerprint_file(&self.exe)?;
         let entry_sha256 = self
             .entry
@@ -671,6 +788,10 @@ impl Runtime {
                     .ok_or("Missing manager distribution root")?;
                 if entry != &root.join("bin").join(expected) {
                     return Err("Unexpected manager distribution layout".into());
+                }
+                #[cfg(target_os = "linux")]
+                if local_mounts.resolve_bundle(root)? != root {
+                    return Err("Installed manager bundle local path changed".into());
                 }
                 let (hash, count) = bundle_fingerprint(root, manager, &self.version)?;
                 (Some(root.to_owned()), Some(hash), count)
@@ -1151,6 +1272,16 @@ fn persist(store: &Store, c: &mut ResolvedCandidate) -> Result<()> {
 }
 /// Reopen the exact immutable candidate after an app restart; no registry or
 /// manager invocation. Fixture validation cannot be restored as real trust.
+/// Signed context only. Portal checks the selected project/branch before
+/// opening candidate artifacts or probing the selected repository/runtime.
+pub(super) fn prepared_scope(store: &Store, id: &str) -> Result<Review> {
+    let p: StoredPrepared = store.get(crate::state::UPGRADE_PREPARED, id)?;
+    let review: Review = store.get(super::REVIEWS, &p.review_id)?;
+    if p.schema != super::SCHEMA || review.schema != super::SCHEMA || review.intent.is_none() {
+        return Err("Invalid signed prepared scope".into());
+    }
+    Ok(review)
+}
 pub fn open_prepared(store: &Store, id: &str) -> Result<ResolvedCandidate> {
     let p: StoredPrepared = store.get(crate::state::UPGRADE_PREPARED, id)?;
     let review: Review = store.get(super::REVIEWS, &p.review_id)?;
@@ -1252,6 +1383,48 @@ pub(super) fn preview_for_intent(plan: &Intent) -> Result<RuntimeIdentity> {
 pub fn resolve_installed(store: &Store, prepare_receipt_id: &str) -> Result<ResolvedCandidate> {
     resolve_with(store, prepare_receipt_id, &ResolveRouting::Direct)
 }
+/// Only the explicitly approved Linux synthetic Node-manager portal tests can invoke
+/// this routing. No production code or runtime-policy gates are changed.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn resolve_cloud_node_portal_fixture(
+    store: &Store,
+    prepare_receipt_id: &str,
+) -> Result<ResolvedCandidate> {
+    if env::var("BRANCHMINT_APPROVED_SYNTHETIC_CLOUD_TEST").as_deref() != Ok("1") {
+        return Err("Exact approved cloud synthetic fixture only".into());
+    }
+    let catalog: upgrade_pnpm::Catalog = serde_json::from_slice(include_bytes!(
+        "../../tests/fixtures/runtime-node-2026-12-24/proofs.json"
+    ))?;
+    let routing = ResolveRouting::SyntheticCloud {
+        catalog,
+        proxy: env::var("BRANCHMINT_SYNTHETIC_PROXY").ok(),
+        ca: env::var_os("BRANCHMINT_SYNTHETIC_CA").map(PathBuf::from),
+    };
+    resolve_with(store, prepare_receipt_id, &routing)
+}
+/// Test-only application interruption using the exact persisted real candidate.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn interrupt_pnpm_portal_application_fixture(
+    store: &Store,
+    candidate_id: &str,
+    receipt_id: &str,
+    confirmation: &str,
+) -> Result<()> {
+    if env::var("BRANCHMINT_APPROVED_SYNTHETIC_CLOUD_TEST").as_deref() != Ok("1") {
+        return Err("Exact approved cloud synthetic fixture only".into());
+    }
+    let mut c = open_prepared(store, candidate_id)?;
+    if c.review.target.adapter != Adapter::PnpmV9 {
+        return Err("Exact approved pnpm fixture only".into());
+    }
+    let q = c
+        .qualification
+        .take()
+        .ok_or("Missing real fixture qualification")?
+        .interrupt_for_fixture();
+    super::transaction::apply_candidate(store, receipt_id, &c.candidate(), &q, confirmation)
+}
 fn resolve_with(
     store: &Store,
     prepare_receipt_id: &str,
@@ -1307,7 +1480,14 @@ fn resolve_with(
     // Every original locked package must already have approved exact proof.
     // Direct-only proof catalog intentionally rejects any extra transitive lock.
     let manifest = proofs.prepare_manifest(&m, &l, plan)?;
-    fs::write(cwd.join(&plan.target.manifest_path), manifest)?;
+    // pnpm itself performs the exact selected update in the original
+    // temporary manifest; the independent proof still validates every
+    // approved target before execution and verifies its actual result.
+    if plan.target.adapter == Adapter::PnpmV9 {
+        fs::write(cwd.join(&plan.target.manifest_path), &m)?;
+    } else {
+        fs::write(cwd.join(&plan.target.manifest_path), manifest)?;
+    }
     fs::write(cwd.join(&plan.target.lock_path), &l)?;
     if runtime.fingerprint()? != fingerprint {
         return Err("Installed runtime changed before resolution".into());
@@ -1445,6 +1625,27 @@ fn resolve_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[cfg(windows)]
+    fn runtime_rejects_unc_device_drive_relative_and_ads_before_io() {
+        for raw in [
+            r"\\never-contact.invalid\share\node.exe",
+            r"\\?\UNC\never-contact.invalid\share\node.exe",
+            r"\\.\C:\node.exe",
+            r"\\?\C:\node.exe",
+            r"C:node.exe",
+            r"C:\node.exe:stream",
+            r"C:\temp\..\node.exe",
+            r"C:\temp\CON.exe",
+            r"C:\temp\LPT¹.txt",
+            r"C:\temp.\node.exe",
+            r"C:\temp \node.exe",
+        ] {
+            assert!(!lexical_runtime_path(Path::new(raw)));
+            assert!(regular(Path::new(raw), Path::new(r"C:\fixture")).is_none());
+        }
+        assert!(lexical_runtime_path(Path::new(r"C:\fixture\node.exe")));
+    }
     #[test]
     fn runtime_identity_binds_canonical_executable_entry_and_imported_bundle() {
         let t = tempfile::tempdir().unwrap();
@@ -1771,12 +1972,46 @@ mod tests {
         assert!(
             crate::transaction::ensure_worktree_clear(&store, &resolved.review.scope.repo).is_err()
         );
-        super::super::transaction::recover_bound_candidate(
+        let check = super::super::transaction::portal_receipt_status(
             &store,
+            "synthetic",
+            "main",
+            &interrupted.review_id,
+            validation,
+            &recover_receipt,
+        )
+        .unwrap();
+        assert_eq!(check, "recovery_required");
+        assert!(
+            super::super::transaction::recover_for_project(
+                &store,
+                "synthetic",
+                "wrong",
+                &recover_receipt,
+                &format!("RECOVER CANDIDATE {}", &recover_receipt[..12]),
+            )
+            .is_err()
+        );
+        super::super::transaction::recover_for_project(
+            &store,
+            "synthetic",
+            "main",
             &recover_receipt,
             &format!("RECOVER CANDIDATE {}", &recover_receipt[..12]),
         )
         .unwrap();
+        assert_eq!(
+            super::super::transaction::portal_receipt_status(
+                &store,
+                "synthetic",
+                "main",
+                &interrupted.review_id,
+                validation,
+                &recover_receipt,
+            )
+            .unwrap(),
+            "rolled_back"
+        );
         assert_eq!(fs::read(repo.join("package.json")).unwrap(), m);
         assert_eq!(fs::read(repo.join(lock_name)).unwrap(), l);
         assert!(!repository::scope(&repo, "main").unwrap().dirty);

@@ -28,7 +28,7 @@ permissions:
   contents: read
 jobs:
   unit:
-    if: github.event_name != 'workflow_dispatch' || !inputs.native_qualification_no_upload || (github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha8-candidate' && !inputs.live_fixture && !inputs.pilot_package && !inputs.universal_package && !inputs.attest_public_universal)
+    if: github.event_name != 'workflow_dispatch' || !inputs.native_qualification_no_upload || (github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha9-candidate' && !inputs.live_fixture && !inputs.pilot_package && !inputs.universal_package && !inputs.attest_public_universal)
     strategy:
       fail-fast: false
       matrix:
@@ -57,8 +57,8 @@ jobs:
           ACTUAL_ARCH: ${{ runner.arch }}
         run: python -c "import os,subprocess; assert os.environ['ACTUAL_ARCH']==os.environ['EXPECTED_ARCH']; assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA']"
       - name: Verify no-upload public staging SHA-1 identity
-        if: (github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha8-candidate') || (github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload)
-        run: python -c "import os,re,subprocess; assert os.environ['GITHUB_REPOSITORY_ID']=='1509762258'; assert os.environ['GITHUB_REF']=='refs/heads/release/alpha8-candidate'; assert subprocess.check_output(['git','rev-parse','--show-object-format'],text=True).strip()=='sha1'; assert re.fullmatch(r'[a-f0-9]{40}',os.environ['GITHUB_SHA']); assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA']"
+        if: (github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha9-candidate') || (github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload)
+        run: python -c "import os,re,subprocess; assert os.environ['GITHUB_REPOSITORY_ID']=='1509762258'; assert os.environ['GITHUB_REF']=='refs/heads/release/alpha9-candidate'; assert subprocess.check_output(['git','rev-parse','--show-object-format'],text=True).strip()=='sha1'; assert re.fullmatch(r'[a-f0-9]{40}',os.environ['GITHUB_SHA']); assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA']"
       - name: Reject unsupported attestation dispatch
         if: github.event_name == 'workflow_dispatch' && inputs.attest_public_universal
         env:
@@ -78,19 +78,19 @@ jobs:
         run: python -B -m unittest discover -s test -p "test_ci_universal.py" -v
       # Main pushes and explicit pilot dispatch build artifacts; canonical public staging qualifies only in-run.
       - name: Build native pilot
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.pilot_package || inputs.universal_package)) || (github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha8-candidate') || (github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload)
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.pilot_package || inputs.universal_package)) || (github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha9-candidate') || (github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload)
         run: node native/check.mjs --release
       - name: Package and test extracted native pilot
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.pilot_package || inputs.universal_package)) || (github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha8-candidate') || (github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload)
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.pilot_package || inputs.universal_package)) || (github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha9-candidate') || (github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload)
         run: python scripts/build-pilot.py
       - name: Record exact build source and artifact inventory for universal assembly
         if: github.event_name == 'workflow_dispatch' && !inputs.native_qualification_no_upload && inputs.universal_package
         run: python scripts/ci-universal.py receipt --directory dist/ci-pilot --platform ${{ matrix.platform }} --commit ${{ github.sha }} --run-id ${{ github.run_id }} --attempt ${{ github.run_attempt }} --repository-id ${{ github.repository_id }}
       - name: Record no-upload qualification package digests
-        if: (github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha8-candidate') || (github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload)
+        if: (github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha9-candidate') || (github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload)
         run: python -c "from pathlib import Path; import hashlib; p=Path('dist/ci-pilot'); files=sorted(p.iterdir()); assert len(files)==4; assert all(f.is_file() for f in files); print('Native package qualification passed (no persisted artifact)'); [print(f.name, f.stat().st_size, hashlib.sha256(f.read_bytes()).hexdigest()) for f in files]"
       - name: Store verified native pilot
-        if: (!inputs.native_qualification_no_upload) && !(github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha8-candidate') && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.pilot_package || inputs.universal_package)))
+        if: (!inputs.native_qualification_no_upload) && !(github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha9-candidate') && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.pilot_package || inputs.universal_package)))
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: branchmint-pilot-${{ runner.os }}-${{ runner.arch }}-${{ github.run_attempt }}
@@ -179,7 +179,7 @@ jobs:
           create-storage-record: false
 
   integration:
-    if: github.event_name == 'workflow_dispatch' && !inputs.native_qualification_no_upload && inputs.live_fixture && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && (github.ref == 'refs/heads/release/alpha8-candidate' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && !inputs.native_qualification_no_upload && inputs.live_fixture && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && (github.ref == 'refs/heads/release/alpha9-candidate' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -203,3 +203,29 @@ jobs:
           BRANCHMINT_FIXTURE_CONFIG_DRIFT: '1'
           BRANCHMINT_FIXTURE_CHECK_VERSIONS: '1'
         run: node native/local-npm-portal-smoke.mjs
+      - name: Qualify direct local pnpm v9 portal workflow (synthetic public project only)
+        if: github.ref == 'refs/heads/release/alpha9-candidate'
+        env:
+          BRANCHMINT_APPROVED_DIRECT_LINUX_PORTAL_TEST: '1'
+        run: |
+          set -euo pipefail
+          mkdir -m 700 "$RUNNER_TEMP/bm-qualified-pnpm"
+          curl --fail --silent --show-error --max-time 120 --max-filesize 50000000 https://registry.npmjs.org/pnpm/-/pnpm-9.15.9.tgz -o "$RUNNER_TEMP/bm-qualified-pnpm/pnpm.tgz"
+          python3 - <<'PY2'
+          import os, pathlib, tarfile, hashlib, base64
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'bm-qualified-pnpm'
+          archive=root/'pnpm.tgz'
+          b=archive.read_bytes()
+          assert hashlib.sha256(b).hexdigest()=='cf86a7ad764406395d4286a6d09d730711720acc6d93e9dce9ac7ac4dc4a28a7'
+          assert base64.b64encode(hashlib.sha512(b).digest()).decode()=='aARhQYk8ZvrQHAeSMRKOmvuJ74fiaR1p5NQO7iKJiClf1GghgbrlW1hBjDolO95lpQXsfF+UA+zlzDzTfc8lMQ=='
+          with tarfile.open(archive) as t:
+              ms=t.getmembers()
+              assert len(ms)<10000 and sum(x.size for x in ms)<100000000
+              assert all(x.name.startswith('package/') and '..' not in pathlib.PurePosixPath(x.name).parts and (x.isdir() or x.isfile()) for x in ms)
+              t.extractall(root/'extract',filter='data')
+          dest=root/'bin/node_modules/pnpm'
+          dest.parent.mkdir(parents=True)
+          (root/'extract/package').rename(dest)
+          PY2
+          export PATH="$RUNNER_TEMP/bm-qualified-pnpm/bin:$PATH"
+          cargo test --locked --manifest-path native/Cargo.toml --lib upgrade::portal_flow::tests::actual_linux_pnpm_direct_local_portal_exact_selected_flow -- --ignored --exact --nocapture

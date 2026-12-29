@@ -180,22 +180,68 @@ enum Action {
         confirmation: String,
     },
     UpgradeReadiness,
+    UpgradeOperationStatus {
+        project_id: String,
+        branch: String,
+    },
+    UpgradeOperationRetire {
+        project_id: String,
+        branch: String,
+        operation_id: String,
+        confirmation: String,
+    },
     UpgradeRuntimePreview {
         project_id: String,
+        branch: String,
         intent_id: String,
     },
     UpgradeDraft {
         project_id: String,
+        branch: String,
         scan_id: String,
         adapter: crate::upgrade::Adapter,
         selections: Vec<approval::Selection>,
     },
+    UpgradePrepare {
+        project_id: String,
+        branch: String,
+        intent_id: String,
+        confirmation: String,
+        runtime_fingerprint: String,
+        runtime_confirmation: String,
+        trusted_checks_confirmation: Option<String>,
+    },
+    UpgradeIntentStatus {
+        project_id: String,
+        branch: String,
+        intent_id: String,
+    },
+    UpgradeCandidateApprove {
+        project_id: String,
+        branch: String,
+        candidate_id: String,
+        confirmation: String,
+    },
+    UpgradeApply {
+        project_id: String,
+        branch: String,
+        candidate_id: String,
+        receipt_id: String,
+        confirmation: String,
+    },
+    UpgradeCandidateStatus {
+        project_id: String,
+        branch: String,
+        candidate_id: String,
+    },
     UpgradeReopen {
         project_id: String,
+        branch: String,
         candidate_id: String,
     },
     UpgradeRecover {
         project_id: String,
+        branch: String,
         receipt_id: String,
         confirmation: String,
     },
@@ -306,50 +352,167 @@ fn repair_for(store: &Store, project_id: &str, id: &str, expected_run: &str) -> 
 }
 fn report_view(store: &Store, latest: project::LatestReport) -> Result<Value> {
     let ignored = ignore::list_at(store, &latest.stored.report, approval::now_ms()?)?;
+    let upgrade_scope = crate::upgrade::portal_flow::report_scope(
+        store,
+        &latest.scan_id,
+        &latest.stored.report,
+        !latest.stale && !latest.working_tree_dirty && latest.complete,
+    );
     Ok(
-        json!({"scanId":latest.scan_id,"stored":latest.stored,"stale":latest.stale,"workingTreeDirty":latest.working_tree_dirty,"complete":latest.complete,"ignored":ignored,"upgradeReadiness":crate::upgrade::readiness()}),
+        json!({"scanId":latest.scan_id,"stored":latest.stored,"stale":latest.stale,"workingTreeDirty":latest.working_tree_dirty,"complete":latest.complete,"ignored":ignored,"upgradeReadiness":crate::upgrade::readiness(),"upgradeScope":upgrade_scope}),
     )
 }
 fn perform(store: &Store, request: Action) -> Result<Value> {
     match request {
         Action::UpgradeReadiness => Ok(crate::upgrade::readiness()),
+        Action::UpgradeOperationStatus { project_id, branch } => {
+            crate::upgrade::portal_flow::operation_status(store, &project_id, &branch)
+        }
+        Action::UpgradeOperationRetire {
+            project_id,
+            branch,
+            operation_id,
+            confirmation,
+        } => crate::upgrade::portal_flow::operation_retire(
+            store,
+            &project_id,
+            &branch,
+            &operation_id,
+            &confirmation,
+        ),
         Action::UpgradeRuntimePreview {
             project_id,
+            branch,
             intent_id,
         } => {
-            let identity = crate::upgrade::intent::runtime_preview(store, &project_id, &intent_id)?;
+            let identity = crate::upgrade::portal_flow::runtime_preview(
+                store,
+                &project_id,
+                &branch,
+                &intent_id,
+            )?;
             let fingerprint = identity.fingerprint()?;
             Ok(json!({"identity":identity,"fingerprint":fingerprint,
                 "notice":"This is the exact installed local runtime identity, not verified publisher trust. No command or network lookup has run. Changed identity requires explicit new approval."}))
         }
         Action::UpgradeDraft {
             project_id,
+            branch,
             scan_id,
             adapter,
             selections,
         } => {
-            if !crate::upgrade::adapter_enabled(adapter) {
+            if !crate::upgrade::portal_adapter_enabled(adapter) {
                 return Err(
                     "This manager is report-only until runtime qualification passes".into(),
                 );
             }
-            project_scan(store, &project_id, &scan_id)?;
-            let (id, intent) =
-                crate::upgrade::intent::record_intent(store, &scan_id, adapter, &selections)?;
+            let signed: approval::StoredScan = store.get(state::SCANS, &scan_id)?;
+            if signed.report.scope.branch != branch
+                || signed.report.project.as_ref().map(|p| p.id.as_str())
+                    != Some(project_id.as_str())
+            {
+                return Err("Report does not belong to selected project and branch".into());
+            }
+            let branch_guard =
+                crate::upgrade::portal_flow::BranchLease::acquire(store, &project_id, &branch)?;
+            branch_guard.ensure_start(store, &scan_id)?;
+            let _project = store.operation_lease("projects", &project_id)?;
+            let scan = project_scan(store, &project_id, &scan_id)?;
+            if scan.report.scope.branch != branch {
+                return Err("Report does not belong to selected branch".into());
+            }
+            let eligible =
+                crate::upgrade::portal_flow::report_scope(store, &scan_id, &scan.report, true)
+                    .is_some_and(|scope| {
+                        scope["eligible"] == true && scope["adapter"] == serde_json::json!(adapter)
+                    });
+            if !eligible {
+                return Err("Report-specific upgrade scope is not qualified".into());
+            }
+            let (id, intent) = branch_guard.record_draft(store, &scan_id, adapter, &selections)?;
             Ok(json!({"intentId":id,"intent":intent}))
         }
+        Action::UpgradePrepare {
+            project_id,
+            branch,
+            intent_id,
+            confirmation,
+            runtime_fingerprint,
+            runtime_confirmation,
+            trusted_checks_confirmation,
+        } => crate::upgrade::portal_flow::prepare(
+            store,
+            crate::upgrade::portal_flow::PrepareRequest {
+                project_id,
+                branch,
+                intent_id,
+                confirmation,
+                runtime_fingerprint,
+                runtime_confirmation,
+                trusted_checks_confirmation,
+            },
+        ),
+        Action::UpgradeIntentStatus {
+            project_id,
+            branch,
+            intent_id,
+        } => crate::upgrade::portal_flow::intent_status(store, &project_id, &branch, &intent_id),
+        Action::UpgradeCandidateApprove {
+            project_id,
+            branch,
+            candidate_id,
+            confirmation,
+        } => crate::upgrade::portal_flow::approve(
+            store,
+            &project_id,
+            &branch,
+            &candidate_id,
+            &confirmation,
+        ),
+        Action::UpgradeApply {
+            project_id,
+            branch,
+            candidate_id,
+            receipt_id,
+            confirmation,
+        } => crate::upgrade::portal_flow::apply(
+            store,
+            &project_id,
+            &branch,
+            &candidate_id,
+            &receipt_id,
+            &confirmation,
+        ),
+        Action::UpgradeCandidateStatus {
+            project_id,
+            branch,
+            candidate_id,
+        } => crate::upgrade::portal_flow::candidate_status(
+            store,
+            &project_id,
+            &branch,
+            &candidate_id,
+        ),
         Action::UpgradeReopen {
             project_id,
+            branch,
             candidate_id,
-        } => crate::upgrade::prepared_view(store, &project_id, &candidate_id),
+        } => crate::upgrade::prepared_view(store, &project_id, &branch, &candidate_id),
         Action::UpgradeRecover {
             project_id,
+            branch,
             receipt_id,
             confirmation,
         } => {
+            // Original signed recovery survives retirement/re-registration,
+            // but serialize against new local branch operations.
+            let _branch =
+                crate::upgrade::portal_flow::BranchLease::acquire(store, &project_id, &branch)?;
             crate::upgrade::transaction::recover_for_project(
                 store,
                 &project_id,
+                &branch,
                 &receipt_id,
                 &confirmation,
             )?;
@@ -955,11 +1118,42 @@ async fn gate(State(p): State<Arc<Portal>>, request: Request, next: Next) -> Res
     r
 }
 async fn action(State(p): State<Arc<Portal>>, Json(request): Json<Action>) -> Response {
+    // These local operations may encounter untrusted process/registry or OS
+    // errors. Return only a bounded action-specific category, never raw output.
+    let alt_error = match &request {
+        Action::UpgradeDraft { .. } | Action::UpgradeRuntimePreview { .. } => Some(
+            "Upgrade unavailable: manager qualification, selected branch, fresh report or runtime identity must be reviewed.",
+        ),
+        Action::UpgradePrepare { .. } => Some(
+            "Preparation rejected or failed. Check current intent status; do not retry a consumed request.",
+        ),
+        Action::UpgradeOperationStatus { .. }
+        | Action::UpgradeIntentStatus { .. }
+        | Action::UpgradeCandidateStatus { .. }
+        | Action::UpgradeReopen { .. } => Some(
+            "Upgrade status unavailable: signed state, selected project/branch or local access could not be verified.",
+        ),
+        Action::UpgradeOperationRetire { .. } => Some(
+            "Operation retirement refused. Check authoritative signed status and interrupted recovery first.",
+        ),
+        Action::UpgradeCandidateApprove { .. } => Some(
+            "Candidate approval rejected or interrupted. Check its signed status; obtain a fresh review if required.",
+        ),
+        Action::UpgradeApply { .. } => Some(
+            "Apply rejected or interrupted. Check signed candidate status and recovery before proceeding; do not retry.",
+        ),
+        Action::UpgradeRecover { .. } => Some(
+            "Recovery refused. Check exact original branch, signed receipt and journal integrity.",
+        ),
+        _ => None,
+    };
     let store = p.store.clone();
     match tokio::task::spawn_blocking(move || perform(&store, request)).await {
         Ok(Ok(value)) => (StatusCode::OK, Json(json!({"data":value}))).into_response(),
         Ok(Err(e)) => {
-            let message = e.to_string().chars().take(500).collect::<String>();
+            let message = alt_error
+                .map(str::to_owned)
+                .unwrap_or_else(|| e.to_string().chars().take(500).collect::<String>());
             (StatusCode::BAD_REQUEST, Json(json!({"error":message}))).into_response()
         }
         Err(_) => (
@@ -1158,6 +1352,7 @@ mod tests {
                 &store,
                 Action::UpgradeDraft {
                     project_id: "fixture".into(),
+                    branch: "main".into(),
                     scan_id: "missing".into(),
                     adapter,
                     selections: vec![],
@@ -1171,6 +1366,7 @@ mod tests {
                 &store,
                 Action::UpgradeReopen {
                     project_id: "fixture".into(),
+                    branch: "main".into(),
                     candidate_id: "missing".into()
                 }
             )
@@ -1181,6 +1377,7 @@ mod tests {
                 &store,
                 Action::UpgradeRecover {
                     project_id: "fixture".into(),
+                    branch: "main".into(),
                     receipt_id: "missing".into(),
                     confirmation: "RECOVER CANDIDATE missing".into()
                 }
@@ -1193,6 +1390,36 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+    #[test]
+    fn alternate_actions_reject_unsigned_inputs_and_unknown_fields() {
+        let t = tempfile::tempdir().unwrap();
+        let store = Store::new(&t.path().join("state")).unwrap();
+        let id = "a".repeat(64);
+        let actions = [
+            json!({"action":"upgrade_operation_status","project_id":"fixture","branch":"main"}),
+            json!({"action":"upgrade_operation_retire","project_id":"fixture","branch":"main","operation_id":id,"confirmation":"cancel"}),
+            json!({"action":"upgrade_prepare","project_id":"fixture","branch":"main","intent_id":id,"confirmation":"cancel","runtime_fingerprint":id,"runtime_confirmation":"cancel","trusted_checks_confirmation":null}),
+            json!({"action":"upgrade_intent_status","project_id":"fixture","branch":"main","intent_id":id}),
+            json!({"action":"upgrade_candidate_approve","project_id":"fixture","branch":"main","candidate_id":id,"confirmation":"cancel"}),
+            json!({"action":"upgrade_apply","project_id":"fixture","branch":"main","candidate_id":id,"receipt_id":id,"confirmation":"cancel"}),
+            json!({"action":"upgrade_candidate_status","project_id":"fixture","branch":"main","candidate_id":id}),
+            json!({"action":"upgrade_recover","project_id":"fixture","branch":"main","receipt_id":id,"confirmation":"cancel"}),
+        ];
+        for raw in actions {
+            let mut extra = raw.clone();
+            extra["skip_gate"] = json!(true);
+            assert!(serde_json::from_value::<Action>(extra).is_err());
+            assert!(perform(&store, serde_json::from_value::<Action>(raw).unwrap()).is_err());
+        }
+        for kind in [
+            state::UPGRADE_INTENTS,
+            state::UPGRADE_PREPARE_RECEIPTS,
+            state::UPGRADE_RECEIPTS,
+            state::UPGRADE_PREPARED,
+        ] {
+            assert!(store.artifact_ids(kind).unwrap().is_empty());
+        }
     }
     #[test]
     fn mixed_draft_portal_rejects_unsigned_or_foreign_inputs() {
