@@ -866,7 +866,14 @@ fn exact_zend_policy(
     }
 }
 fn allowed_builtin(php85_system: bool, name: &str) -> bool {
-    BUILTIN_ALLOWLIST.contains(&name) || (php85_system && matches!(name, "uri" | "zend_opcache"))
+    // PHP 8.5.4 builds the exact lexbor parser companion statically; uri
+    // explicitly depends on it in upstream ext/uri/config.m4. No arbitrary
+    // extension or copied 8.4 fixture is qualified by this exception.
+    BUILTIN_ALLOWLIST.contains(&name)
+        || (php85_system && matches!(name, "uri" | "lexbor" | "zend_opcache"))
+}
+fn required_builtin_companions(php85_system: bool, names: &BTreeSet<String>) -> bool {
+    !php85_system || names.contains("uri") && names.contains("lexbor")
 }
 fn rejected_builtin_names(php85_system: bool, names: &BTreeSet<String>) -> Vec<&str> {
     names
@@ -1054,6 +1061,10 @@ fn observe_after_consumption(
             "Unexpected built-in PHP module; explicit runtime review cannot qualify this build"
                 .into(),
         );
+    }
+    if !required_builtin_companions(php85_system, &base) {
+        ci_phase("php_exact_uri_lexbor_builtin_pair_missing");
+        return Err("Exact PHP 8.5.4 URI/Lexbor static companion pair missing".into());
     }
     ci_phase("php_base_probe_ok");
     ci_phase("php_explicit_modules_probe_start");
@@ -1767,10 +1778,21 @@ mod tests {
         assert!(allowed_builtin(true, "zend_opcache"));
         assert!(!allowed_builtin(false, "zend_opcache"));
         assert!(!allowed_builtin(true, "xdebug"));
+        assert!(allowed_builtin(true, "lexbor"));
+        assert!(!allowed_builtin(false, "lexbor"));
+        assert!(!allowed_builtin(true, "lexbor_extra"));
+        assert!(required_builtin_companions(false, &names));
+        assert!(!required_builtin_companions(true, &names));
+        let only_uri = module_names(&["uri".into()], true).unwrap();
+        assert!(!required_builtin_companions(true, &only_uri));
+        let pair = module_names(&["uri".into(), "lexbor".into()], true).unwrap();
+        assert!(required_builtin_companions(true, &pair));
         let unknown = module_names(
             &[
                 "json".into(),
                 "Zend OPcache".into(),
+                "uri".into(),
+                "lexbor".into(),
                 "xdebug".into(),
                 "another_module".into(),
             ],
