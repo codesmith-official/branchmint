@@ -1,0 +1,20 @@
+{
+  "macos_thin_sha256": {
+    "macos-arm64": "8b0fbe3b2df1ccc3f9972b8a15d406738a99d67e162889078ae57dba4d06fc6a",
+    "macos-x64": "021e1f143a7c6833385f26543de5dab01eac25d9646b1587c020f6b435d3d17b"
+  },
+  "native_sha256": {
+    "server/branchmint-linux-x64": "8f0872fadb4125085085f0e92fe47d9240fc9614179cb89e786f645d3f1451c9",
+    "server/branchmint-macos-universal2": "2ba76bb80c03587d798b570a8280cd53e48c6f6ecc7a4ba85c364f427d315a8f",
+    "server/branchmint-windows-x64.exe": "50058b868c3beee62acd5d4a5d330aee8279af5faf2b5f9ca5461fd7d33eaeb1"
+  },
+  "source_commit_label": "e850e1ce21dc4794dcdac46cf42075fc8cedcdd8",
+  "supported_targets": [
+    "windows-x64",
+    "linux-x64",
+    "macos-x64",
+    "macos-arm64"
+  ],
+  "verification": "Input checksums and native headers verified; not a publisher signature or CI attestation.",
+  "version": "0.1.0-alpha.8"
+}
