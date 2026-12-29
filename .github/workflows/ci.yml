@@ -1,390 +1,102 @@
 name: CI
 on:
-  push:
-  pull_request:
   workflow_dispatch:
     inputs:
-      live_fixture:
-        description: "Run disposable public-npm integration fixture on Linux"
+      transfer_exact_alpha9:
+        description: "Transfer the independently verified Alpha.9 universal artifact to the existing draft prerelease"
         type: boolean
-        default: false
-      pilot_package:
-        description: "Build native pilot packages for this selected branch"
-        type: boolean
-        default: false
-      universal_package:
-        description: "Build exact four-platform Claude marketplace staging artifact (no publication)"
-        type: boolean
-        default: false
-      attest_public_universal:
-        description: "Opt-in public main only: GitHub build provenance for exact staged files, not OS signing"
-        type: boolean
-        default: false
-      native_qualification_no_upload:
-        description: "Public staging only: run four native package qualification jobs, no artifact upload, assembly, or attestation"
-        type: boolean
+        required: true
         default: false
 permissions:
   contents: read
 jobs:
-  unit:
-    if: github.event_name != 'workflow_dispatch' || !inputs.native_qualification_no_upload || (github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha9-candidate' && !inputs.live_fixture && !inputs.pilot_package && !inputs.universal_package && !inputs.attest_public_universal)
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            platform: linux-x64
-            arch: X64
-          - os: windows-latest
-            platform: windows-x64
-            arch: X64
-          - os: macos-latest
-            platform: macos-arm64
-            arch: ARM64
-          - os: macos-15-intel
-            platform: macos-x64
-            arch: X64
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3 (SHA-256 checkout fix)
-        with:
-          persist-credentials: false
-      - name: Verify checkout identity and expected native architecture
-        env:
-          EXPECTED_ARCH: ${{ matrix.arch }}
-          ACTUAL_ARCH: ${{ runner.arch }}
-        run: python -c "import os,subprocess; assert os.environ['ACTUAL_ARCH']==os.environ['EXPECTED_ARCH']; assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA']"
-      - name: Verify no-upload public staging SHA-1 identity
-        if: (github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha9-candidate') || (github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload)
-        run: python -c "import os,re,subprocess; assert os.environ['GITHUB_REPOSITORY_ID']=='1509762258'; assert os.environ['GITHUB_REF']=='refs/heads/release/alpha9-candidate'; assert subprocess.check_output(['git','rev-parse','--show-object-format'],text=True).strip()=='sha1'; assert re.fullmatch(r'[a-f0-9]{40}',os.environ['GITHUB_SHA']); assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA']"
-      - name: Reject unsupported attestation dispatch
-        if: github.event_name == 'workflow_dispatch' && inputs.attest_public_universal
-        env:
-          PUBLIC_ATTESTATION_ALLOWED: ${{ inputs.universal_package && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/main' }}
-        run: python -c "import os,re,subprocess,sys; sys.exit(0 if os.environ['PUBLIC_ATTESTATION_ALLOWED']=='true' and subprocess.check_output(['git','rev-parse','--show-object-format'],text=True).strip()=='sha1' and re.fullmatch(r'[a-f0-9]{40}',os.environ['GITHUB_SHA']) else 'Attestation requires the distinct canonical reviewed public SHA-1 main repository and exact 40-character commit; private SHA-256 stages cannot be promoted')"
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-        with:
-          node-version: '24.24.0'
-          package-manager-cache: false
-      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
-      - run: rustup default 1.100.1
-      - run: npm ci --ignore-scripts
-      - run: npm run sanity
-      - name: Universal marketplace structural tests
-        run: python -B -m unittest discover -s test -p "test_*claude_universal.py" -v
-      - name: Universal artifact pipeline structural tests
-        run: python -B -m unittest discover -s test -p "test_ci_universal.py" -v
-      # Main pushes and explicit pilot dispatch build artifacts; canonical public staging qualifies only in-run.
-      - name: Build native pilot
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.pilot_package || inputs.universal_package)) || (github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha9-candidate') || (github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload)
-        run: node native/check.mjs --release
-      - name: Package and test extracted native pilot
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.pilot_package || inputs.universal_package)) || (github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha9-candidate') || (github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload)
-        run: python scripts/build-pilot.py
-      - name: Record exact build source and artifact inventory for universal assembly
-        if: github.event_name == 'workflow_dispatch' && !inputs.native_qualification_no_upload && inputs.universal_package
-        run: python scripts/ci-universal.py receipt --directory dist/ci-pilot --platform ${{ matrix.platform }} --commit ${{ github.sha }} --run-id ${{ github.run_id }} --attempt ${{ github.run_attempt }} --repository-id ${{ github.repository_id }}
-      - name: Record no-upload qualification package digests
-        if: (github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha9-candidate') || (github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload)
-        run: python -c "from pathlib import Path; import hashlib; p=Path('dist/ci-pilot'); files=sorted(p.iterdir()); assert len(files)==4; assert all(f.is_file() for f in files); print('Native package qualification passed (no persisted artifact)'); [print(f.name, f.stat().st_size, hashlib.sha256(f.read_bytes()).hexdigest()) for f in files]"
-      - name: Store verified native pilot
-        if: (!inputs.native_qualification_no_upload) && !(github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha9-candidate') && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.pilot_package || inputs.universal_package)))
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: branchmint-pilot-${{ runner.os }}-${{ runner.arch }}-${{ github.run_attempt }}
-          path: dist/ci-pilot/*
-          if-no-files-found: error
-          retention-days: 7
-
-  universal:
-    if: github.event_name == 'workflow_dispatch' && !inputs.native_qualification_no_upload && inputs.universal_package
-    needs: unit
-    # Standard Intel macOS hosted runner avoids the constrained ARM64 assembly queue.
-    # Apple's own lipo combines and verifies the exact Intel + ARM64 thin binaries.
-    runs-on: macos-15-intel
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          persist-credentials: false
-      - name: Verify exact source checkout
-        run: python -c "import os,subprocess; assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA']"
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          pattern: branchmint-pilot-*-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/branchmint-pilot-input
-          merge-multiple: false
-          digest-mismatch: error
-      - name: Assemble exact four-platform Claude marketplace (no publication)
-        run: >-
-          python scripts/ci-universal.py assemble
-          --artifact-root "${{ runner.temp }}/branchmint-pilot-input"
-          --scratch "${{ runner.temp }}/branchmint-universal-scratch"
-          --output "${{ runner.temp }}/branchmint-universal-output"
-          --commit ${{ github.sha }} --run-id ${{ github.run_id }}
-          --attempt ${{ github.run_attempt }} --repository-id ${{ github.repository_id }}
-      - name: Store immutable marketplace staging artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: branchmint-claude-marketplace-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/branchmint-universal-output/*
-          if-no-files-found: error
-          retention-days: 7
-
-  attest-public-universal:
-    if: github.event_name == 'workflow_dispatch' && !inputs.native_qualification_no_upload && inputs.universal_package && inputs.attest_public_universal && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/main'
-    needs: universal
+  transfer-exact-alpha9:
+    if: github.event_name == 'workflow_dispatch' && inputs.transfer_exact_alpha9 && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha9-transfer'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Restricted to explicit approved public-source run; no OIDC in PR or
-    # private build jobs and no release, repository or package write access.
     permissions:
-      contents: read
+      contents: write
       actions: read
-      id-token: write
-      attestations: write
+    env:
+      SOURCE: 897c082e762ed92171f31d8cd5cbefcda7b9a575
+      ORIGINAL_RUN: '52449628997'
+      ORIGINAL_ATTEMPT: '1'
+      ARTIFACT_ID: '18115802373'
+      TAG: v0.1.0-alpha.9
+      VERSION: 0.1.0-alpha.9
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
+          ref: 897c082e762ed92171f31d8cd5cbefcda7b9a575
           persist-credentials: false
-      - name: Verify reviewed public source checkout
-        run: python -c "import os,re,subprocess,sys; sys.exit(0 if subprocess.check_output(['git','rev-parse','--show-object-format'],text=True).strip()=='sha1' and re.fullmatch(r'[a-f0-9]{40}',os.environ['GITHUB_SHA']) and subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA'] else 'Public attestation requires the exact reviewed SHA-1 checkout; never truncate a SHA-256 commit')"
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - name: Verify exact original successful run and immutable artifact metadata
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git rev-parse --show-object-format)" = sha1
+          gh api repos/codesmith-official/branchmint/actions/runs/52449628997/attempts/1 > "$RUNNER_TEMP/original-run.json"
+          gh api repos/codesmith-official/branchmint/actions/runs/52449628997/attempts/1/jobs > "$RUNNER_TEMP/original-jobs.json"
+          gh api repos/codesmith-official/branchmint/actions/artifacts/18115802373 > "$RUNNER_TEMP/original-artifact.json"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          t = Path(os.environ['RUNNER_TEMP'])
+          r = json.loads((t/'original-run.json').read_text())
+          assert r['id'] == 52449628997 and r['run_attempt'] == 1
+          assert r['head_sha'] == os.environ['SOURCE'] and r['status'] == 'completed' and r['conclusion'] == 'success'
+          assert r['repository']['id'] == 1509762258 and not r['repository']['private']
+          j = json.loads((t/'original-jobs.json').read_text())['jobs']
+          expected = {162252281329,162252281722,162252281726,162252281748,162252281822,162259989090}
+          assert {x['id'] for x in j if x['conclusion'] == 'success'} == expected
+          a = json.loads((t/'original-artifact.json').read_text())
+          assert a['id'] == 18115802373 and a['name'] == 'branchmint-claude-marketplace-52449628997-1' and not a['expired']
+          assert a['size_in_bytes'] == 23135839
+          assert a['digest'] == 'sha256:dac227c069504cb22162e176c8741ab4b8580d7b09857b66cfe3ebfb71dcd513'
+          assert a['workflow_run']['id'] == 52449628997 and a['workflow_run']['head_sha'] == os.environ['SOURCE']
+          PY
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: branchmint-claude-marketplace-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/branchmint-universal-download
+          artifact-ids: '18115802373'
+          github-token: ${{ github.token }}
+          repository: codesmith-official/branchmint
+          run-id: '52449628997'
+          path: ${{ runner.temp }}/branchmint-exact-artifact
           digest-mismatch: error
-      - name: Verify exact assembly artifact and extract byte-identical attestation subjects
-        run: >-
-          python scripts/ci-universal.py verify-final
-          --directory "${{ runner.temp }}/branchmint-universal-download"
-          --subjects "${{ runner.temp }}/branchmint-attestation-subjects"
-          --commit ${{ github.sha }} --run-id ${{ github.run_id }}
-          --attempt ${{ github.run_attempt }} --repository-id ${{ github.repository_id }}
-      - name: Attest exact archive, MCP bundle and native executables (build provenance only)
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: |
-            ${{ runner.temp }}/branchmint-attestation-subjects/BranchMint-*-claude-marketplace.zip
-            ${{ runner.temp }}/branchmint-attestation-subjects/branchmint.mcpb
-            ${{ runner.temp }}/branchmint-attestation-subjects/branchmint-windows-x64.exe
-            ${{ runner.temp }}/branchmint-attestation-subjects/branchmint-linux-x64
-            ${{ runner.temp }}/branchmint-attestation-subjects/branchmint-macos-universal2
-          push-to-registry: false
-          create-storage-record: false
-
-  integration:
-    if: github.event_name == 'workflow_dispatch' && !inputs.native_qualification_no_upload && inputs.live_fixture && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && (github.ref == 'refs/heads/release/alpha9-candidate' || github.ref == 'refs/heads/main')
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3 (SHA-256 checkout fix)
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-        with:
-          node-version: '24.24.0'
-          package-manager-cache: false
-      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
-      - run: rustup default 1.100.1
-      - run: npm ci --ignore-scripts
-      - run: npm run sanity -- --live
-      - name: Native local npm registry consent and exact update fixture
-        env:
-          BRANCHMINT_FIXTURE_EXE: ${{ github.workspace }}/native/target/debug/branchmint-native
-          BRANCHMINT_FIXTURE_ASSETS: ${{ github.workspace }}/apps/portal/dist
-          BRANCHMINT_FIXTURE_OPENSSL: /usr/bin/openssl
-          BRANCHMINT_FIXTURE_SELECT_PRIVATE: '1'
-          BRANCHMINT_FIXTURE_CONFIG_DRIFT: '1'
-          BRANCHMINT_FIXTURE_CHECK_VERSIONS: '1'
-        run: node native/local-npm-portal-smoke.mjs
-      - name: Qualify direct local pnpm v9 portal workflow (synthetic public project only)
-        if: github.event_name == 'workflow_dispatch' && inputs.live_fixture && !inputs.native_qualification_no_upload && !inputs.pilot_package && !inputs.attest_public_universal && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha9-candidate' && runner.os == 'Linux' && runner.arch == 'X64'
-        env:
-          BRANCHMINT_APPROVED_DIRECT_LINUX_PORTAL_TEST: '1'
+      - name: Verify exact archive, three subjects and native binaries
+        shell: bash
         run: |
           set -euo pipefail
-          mkdir -m 700 "$RUNNER_TEMP/bm-qualified-pnpm"
-          curl --fail --silent --show-error --max-time 120 --max-filesize 50000000 https://registry.npmjs.org/pnpm/-/pnpm-9.15.9.tgz -o "$RUNNER_TEMP/bm-qualified-pnpm/pnpm.tgz"
-          python3 - <<'PY2'
-          import os, pathlib, tarfile, hashlib, base64
-          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'bm-qualified-pnpm'
-          archive=root/'pnpm.tgz'
-          b=archive.read_bytes()
-          assert hashlib.sha256(b).hexdigest()=='cf86a7ad764406395d4286a6d09d730711720acc6d93e9dce9ac7ac4dc4a28a7'
-          assert base64.b64encode(hashlib.sha512(b).digest()).decode()=='aARhQYk8ZvrQHAeSMRKOmvuJ74fiaR1p5NQO7iKJiClf1GghgbrlW1hBjDolO95lpQXsfF+UA+zlzDzTfc8lMQ=='
-          with tarfile.open(archive) as t:
-              ms=t.getmembers()
-              assert len(ms)<10000 and sum(x.size for x in ms)<100000000
-              assert all(x.name.startswith('package/') and '..' not in pathlib.PurePosixPath(x.name).parts and (x.isdir() or x.isfile()) for x in ms)
-              t.extractall(root/'extract',filter='data')
-          dest=root/'bin/node_modules/pnpm'
-          dest.parent.mkdir(parents=True)
-          (root/'extract/package').rename(dest)
-          PY2
-          export PATH="$RUNNER_TEMP/bm-qualified-pnpm/bin:$PATH"
-          for test_name in upgrade::portal_flow::tests::actual_linux_pnpm_direct_local_portal_exact_selected_flow portal::tests::direct_linux_pnpm_production_actions; do
-            log="$RUNNER_TEMP/bm-qualified-pnpm/${test_name##*::}.log"
-            cargo test --locked --manifest-path native/Cargo.toml --lib "$test_name" -- --ignored --exact --nocapture | tee "$log"
-            grep -F 'running 1 test' "$log"
-            grep -F 'test result: ok. 1 passed;' "$log"
-          done
-          grep -F 'DIRECT_LINUX_PNPM_PRODUCTION_ACTIONS_OK' "$RUNNER_TEMP/bm-qualified-pnpm/direct_linux_pnpm_production_actions.log"
-      # Keep this in the existing integration job, after the direct pnpm fixture.
-      # Tests must use the new direct native resolver route, not SyntheticCloud routing.
-      - name: Qualify direct local Yarn Classic and Bun portal workflows (synthetic public projects only)
-        if: github.event_name == 'workflow_dispatch' && inputs.live_fixture && !inputs.native_qualification_no_upload && !inputs.pilot_package && !inputs.attest_public_universal && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha9-candidate' && runner.os == 'Linux' && runner.arch == 'X64'
+          python scripts/ci-universal.py verify-final --directory "$RUNNER_TEMP/branchmint-exact-artifact" --subjects "$RUNNER_TEMP/branchmint-exact-subjects" --commit "$SOURCE" --run-id "$ORIGINAL_RUN" --attempt "$ORIGINAL_ATTEMPT" --repository-id 1509762258 --version "$VERSION"
+          sha256sum "$RUNNER_TEMP/branchmint-exact-artifact/"*
+      - name: Upload only verified assets to the existing empty draft prerelease
+        shell: bash
         env:
-          BRANCHMINT_APPROVED_DIRECT_LINUX_PORTAL_TEST: '1'
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$GITHUB_REPOSITORY_ID" = '1509762258'
-          test "$GITHUB_REF" = 'refs/heads/release/alpha9-candidate'
-          test "$(git rev-parse --show-object-format)" = sha1
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(node --version)" = 'v24.24.0'
-          python3 - <<'PY2'
-          import base64, hashlib, os, pathlib, stat, tarfile, urllib.parse, urllib.request
-
-          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'bm-qualified-yarn-bun'
-          root.mkdir(mode=0o700)
-          class NoRedirect(urllib.request.HTTPRedirectHandler):
-              def redirect_request(self,*args):
-                  raise RuntimeError('Unexpected registry redirect')
-          proxies=urllib.request.getproxies()
-          for scheme,value in proxies.items():
-              if scheme in {'http','https','all'}:
-                  p=urllib.parse.urlsplit(value)
-                  assert p.username is None and p.password is None
-          opener=urllib.request.build_opener(NoRedirect(),urllib.request.ProxyHandler(proxies))
-          cases=[
-              ('yarn','https://registry.npmjs.org/yarn/-/yarn-1.22.22.tgz',
-               'c17d3797fb9a9115bf375e31bfd30058cac6bc9c3b8807a3d8cb2094794b51ca',
-               'prL3kGtyG7o9Z9Sv8IPfBNrWTDmXB4Qbes8A9rEzt6wkJV8mUvoirjU0Mp3GGAU06Y0XQyA3/2/RQFVuK7MTfg==',
-               4*1024*1024,12*1024*1024,100),
-              ('bun','https://registry.npmjs.org/@oven/bun-linux-x64/-/bun-linux-x64-1.5.0.tgz',
-               'ad27ca7de655a39872dbc6827bb41cd1bdc321eeeacb6d84861d28908784f7b6',
-               'D42dKQKqEJGGJ7ECSHkF8BV2M/nTP6ZJPr1p1ph3LHo79R4WPicLRDewd9O7yLRnExExNmr033YebWE8INHAPg==',
-               150*1024*1024,180*1024*1024,30),
-          ]
-          bin_dir=root/'bin'
-          bin_dir.mkdir(mode=0o700)
-          for name,url,sha,sri,compressed_limit,expanded_limit,entry_limit in cases:
-              dest=root/(name+'.tgz')
-              h=hashlib.sha256();s=hashlib.sha512();size=0
-              with opener.open(url,timeout=120) as response,dest.open('xb') as out:
-                  assert response.geturl()==url
-                  while data:=response.read(1024*1024):
-                      size+=len(data); assert size<=compressed_limit
-                      h.update(data);s.update(data);out.write(data)
-              assert h.hexdigest()==sha and base64.b64encode(s.digest()).decode()==sri
-              extraction=root/(name+'-extract')
-              extraction.mkdir(mode=0o700)
-              seen=set();expanded=0
-              with tarfile.open(dest,'r:gz') as archive:
-                  for entry in archive:
-                      p=pathlib.PurePosixPath(entry.name)
-                      assert p.parts and p.parts[0]=='package' and not p.is_absolute()
-                      assert '..' not in p.parts and '\\' not in entry.name
-                      assert entry.name not in seen and (entry.isdir() or entry.isfile())
-                      seen.add(entry.name)
-                      assert len(seen)<=entry_limit
-                      expanded+=entry.size
-                      assert 0<=entry.size and expanded<=expanded_limit
-                      target=extraction.joinpath(*p.parts)
-                      if entry.isdir():
-                          target.mkdir(parents=True,exist_ok=True)
-                          continue
-                      target.parent.mkdir(parents=True,exist_ok=True)
-                      count=0
-                      with archive.extractfile(entry) as source,target.open('xb') as out:
-                          while data:=source.read(1024*1024):
-                              count+=len(data); assert count<=entry.size
-                              out.write(data)
-                      assert count==entry.size
-              if name=='yarn':
-                  target=bin_dir/'node_modules/yarn'
-                  target.parent.mkdir()
-                  (extraction/'package').rename(target)
-                  entry=target/'bin/yarn.js'
-                  assert entry.is_file() and not entry.is_symlink()
-                  assert hashlib.file_digest(entry.open('rb'),'sha256').hexdigest()=='148e19db309ec9eaf7720b28df811337906eea8a1758deaa54afee60a6305e04'
-              else:
-                  entry=extraction/'package/bin/bun'
-                  assert entry.is_file() and not entry.is_symlink()
-                  assert hashlib.file_digest(entry.open('rb'),'sha256').hexdigest()=='323303f7f3d43ff465f76d452a6a3a4a95c1493f76a4441b3f819f9a4e197f63'
-                  entry.rename(bin_dir/'bun')
-                  (bin_dir/'bun').chmod(0o700)
-              print(name,'verified archive:',size,sha,'entries:',len(seen),'expanded:',expanded)
-          PY2
-          export PATH="$RUNNER_TEMP/bm-qualified-yarn-bun/bin:$PATH"
-          fixture_home="$RUNNER_TEMP/bm-qualified-yarn-bun/home"
-          mkdir -m 700 "$fixture_home"
-          node_path="$(command -v node)"
-          (
-            cd "$fixture_home"
-            test "$(env -i PATH="$PATH" HOME="$fixture_home" YARN_CACHE_FOLDER="$fixture_home/cache" "$node_path" "$RUNNER_TEMP/bm-qualified-yarn-bun/bin/node_modules/yarn/bin/yarn.js" --version --no-default-rc)" = '1.22.22'
-            test "$(env -i PATH="$PATH" HOME="$fixture_home" "$RUNNER_TEMP/bm-qualified-yarn-bun/bin/bun" --version)" = '1.5.0'
-          )
-          for manager in yarn_classic bun; do
-            for test_name in "upgrade::portal_flow::tests::actual_linux_${manager}_direct_local_portal_exact_selected_flow" "portal::tests::direct_linux_${manager}_production_actions"; do
-              # An absent/renamed test must fail; Cargo considers zero tests a successful exit.
-              log="$RUNNER_TEMP/bm-qualified-yarn-bun/${test_name##*::}.log"
-              cargo test --locked --manifest-path native/Cargo.toml --lib "$test_name" -- --ignored --exact --nocapture | tee "$log"
-              grep -F 'running 1 test' "$log"
-              grep -F 'test result: ok. 1 passed;' "$log"
-            done
-          done
-          grep -F 'DIRECT_LINUX_YARN_CLASSIC_PRODUCTION_ACTIONS_OK' "$RUNNER_TEMP/bm-qualified-yarn-bun/direct_linux_yarn_classic_production_actions.log"
-          grep -F 'DIRECT_LINUX_BUN_PRODUCTION_ACTIONS_OK' "$RUNNER_TEMP/bm-qualified-yarn-bun/direct_linux_bun_production_actions.log"
-      - name: Qualify direct local Yarn Berry archive-bound portal workflow (public synthetic project only)
-        if: github.event_name == 'workflow_dispatch' && inputs.live_fixture && !inputs.native_qualification_no_upload && !inputs.pilot_package && !inputs.attest_public_universal && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha9-candidate' && runner.os == 'Linux' && runner.arch == 'X64'
-        env:
-          BRANCHMINT_APPROVED_DIRECT_LINUX_PORTAL_TEST: '1'
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REPOSITORY_ID" = '1509762258'
-          test "$GITHUB_REF" = 'refs/heads/release/alpha9-candidate'
-          test "$(git rev-parse --show-object-format)" = sha1
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(node --version)" = 'v24.24.0'
-          mkdir -m 700 "$RUNNER_TEMP/bm-qualified-berry"
-          curl --fail --silent --show-error --max-time 120 --max-filesize 10485760 https://registry.npmjs.org/@yarnpkg/cli-dist/-/cli-dist-4.19.0.tgz -o "$RUNNER_TEMP/bm-qualified-berry/berry.tgz"
-          python3 - <<'PY2'
-          import os,pathlib,tarfile,hashlib,base64
-          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'bm-qualified-berry'
-          archive=root/'berry.tgz'
-          b=archive.read_bytes()
-          assert len(b)==1311947
-          assert hashlib.sha256(b).hexdigest()=='96a5c3ec72472c44e16042caded154ad4c5cf267ab42ed337a9aa1f501a4f735'
-          assert base64.b64encode(hashlib.sha512(b).digest()).decode()=='jjv4NIPlz974CUxGIdQDuK7mRb1f26BFIdkCkuFcM/64LT9tTRVj7/UqEv9bcB8DKFvtUw680CVo71bEBsHjuA=='
-          with tarfile.open(archive) as t:
-              ms=t.getmembers()
-              assert len(ms)<=100 and sum(x.size for x in ms)<=20*1024*1024
-              assert len({x.name for x in ms})==len(ms)
-              assert all(x.name.startswith('package/') and '..' not in pathlib.PurePosixPath(x.name).parts and '\\' not in x.name and (x.isdir() or x.isfile()) for x in ms)
-              t.extractall(root/'extract',filter='data')
-          dest=root/'bin/node_modules/@yarnpkg/cli-dist'
-          dest.parent.mkdir(parents=True)
-          (root/'extract/package').rename(dest)
-          entry=dest/'bin/yarn.js'
-          assert entry.is_file() and not entry.is_symlink()
-          assert hashlib.file_digest(entry.open('rb'),'sha256').hexdigest()=='070ffef2a2b6877cd871864c16e29e8dd64a1a69cb493aaf4836c9d53c143163'
-          PY2
-          export PATH="$RUNNER_TEMP/bm-qualified-berry/bin:$PATH"
-          fixture_home="$RUNNER_TEMP/bm-qualified-berry/home"
-          mkdir -m 700 "$fixture_home"
-          node_path="$(command -v node)"
-          (
-            cd "$fixture_home"
-            test "$(env -i PATH="$PATH" HOME="$fixture_home" YARN_ENABLE_NETWORK=0 "$node_path" "$RUNNER_TEMP/bm-qualified-berry/bin/node_modules/@yarnpkg/cli-dist/bin/yarn.js" --version)" = '4.19.0'
-          )
-          log="$RUNNER_TEMP/bm-qualified-berry/direct.log"
-          cargo test --locked --manifest-path native/Cargo.toml --lib upgrade::portal_flow::tests::actual_linux_yarn_berry_direct_local_portal_exact_selected_flow -- --ignored --exact --nocapture | tee "$log"
-          grep -F 'running 1 test' "$log"
-          grep -F 'test result: ok. 1 passed;' "$log"
+          test "$(gh api repos/codesmith-official/branchmint/git/ref/tags/v0.1.0-alpha.9 --jq '.object.type')" = commit
+          test "$(gh api repos/codesmith-official/branchmint/git/ref/tags/v0.1.0-alpha.9 --jq '.object.sha')" = "$SOURCE"
+          gh release view "$TAG" --repo codesmith-official/branchmint --json tagName,isDraft,isPrerelease,assets > "$RUNNER_TEMP/existing-release.json"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          r = json.loads((Path(os.environ['RUNNER_TEMP'])/'existing-release.json').read_text())
+          assert r['tagName'] == os.environ['TAG'] and r['isDraft'] and r['isPrerelease'] and r['assets'] == []
+          PY
+          gh release upload "$TAG" --repo codesmith-official/branchmint \
+            "$RUNNER_TEMP/branchmint-exact-artifact/BranchMint-$VERSION-claude-marketplace.zip" \
+            "$RUNNER_TEMP/branchmint-exact-artifact/BranchMint-$VERSION-claude-marketplace.zip.sha256" \
+            "$RUNNER_TEMP/branchmint-exact-artifact/BUILD-RECEIPT.json"
+          gh release view "$TAG" --repo codesmith-official/branchmint --json tagName,isDraft,isPrerelease,assets > "$RUNNER_TEMP/result-release.json"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          r = json.loads((Path(os.environ['RUNNER_TEMP'])/'result-release.json').read_text())
+          v = os.environ['VERSION']
+          assert r['tagName'] == os.environ['TAG'] and r['isDraft'] and r['isPrerelease']
+          assert {a['name'] for a in r['assets']} == {f'BranchMint-{v}-claude-marketplace.zip',f'BranchMint-{v}-claude-marketplace.zip.sha256','BUILD-RECEIPT.json'}
+          print('Exact verified Alpha.9 assets uploaded; draft remains unpublished.')
+          PY
