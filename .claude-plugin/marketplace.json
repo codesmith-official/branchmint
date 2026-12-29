@@ -10,12 +10,12 @@
       "name": "branchmint",
       "source": {
         "path": "plugins/branchmint",
-        "ref": "distribution/claude-v0.1.0-alpha.9",
-        "sha": "ad80bdd2ffacfc411520e5e3590fc97d5dcefa26",
+        "ref": "distribution/claude-v0.1.0-alpha.11",
+        "sha": "3b8ea90286c06725a4fd53f3b6919d359d0465e2",
         "source": "git-subdir",
         "url": "https://github.com/codesmith-official/branchmint.git"
       },
-      "version": "0.1.0-alpha.9"
+      "version": "0.1.0-alpha.11"
     }
   ]
 }
