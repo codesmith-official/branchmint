@@ -490,4 +490,5 @@ jobs:
         run: |
           set -euo pipefail
           export BRANCHMINT_SYNTHETIC_COMPOSER_FIXTURE_ROOT="$RUNNER_TEMP/branchmint-composer-normal-ci"
+          cargo +1.100.1 test --locked --offline --manifest-path native/Cargo.toml --lib upgrade::runner::composer_runtime_linux::tests::exact_php85_system_opcache_policy -- --exact --nocapture
           cargo +1.100.1 test --locked --offline --manifest-path native/Cargo.toml --lib portal::composer_bound_native_http_live_public_ci -- --ignored --exact --nocapture --test-threads=1

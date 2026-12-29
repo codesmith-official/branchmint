@@ -18,6 +18,32 @@ const COMPOSER_VERSION: &str = "2.11.4";
 const ABI: &str = "20240924";
 const CI_PHP_VERSION: &str = "8.5.4";
 const CI_ABI: &str = "20250925"; // exact upstream PHP 8.5.4 Zend module API
+// PHP 8.5 statically loads Zend OPcache; disable its execution/cache features
+// explicitly without accepting any other Zend extension.
+const CI_OPCACHE_ARGS: [&str; 12] = [
+    "-d",
+    "opcache.enable=0",
+    "-d",
+    "opcache.enable_cli=0",
+    "-d",
+    "opcache.jit=disable",
+    "-d",
+    "opcache.jit_buffer_size=0",
+    "-d",
+    "opcache.file_cache=",
+    "-d",
+    "opcache.preload=",
+];
+fn exact_system_opcache(profile: &RuntimeProfileIdentity) -> bool {
+    profile.php_version == CI_PHP_VERSION
+        && profile.php_api_abi == CI_ABI
+        && matches!(&profile.loader, LoaderTrust::TrustedSystem)
+}
+pub(crate) fn ci_phase(phase: &'static str) {
+    if crate::composer_update::local_source_provider::ci_guard().is_ok() {
+        eprintln!("CI_COMPOSER_PHASE {phase}");
+    }
+}
 
 const MODE: &str = "linux-reviewed-php-phar-local-v1";
 const BOUND_MODE: &str = "linux-reviewed-php-phar-bound-prepare-v1";
@@ -83,7 +109,7 @@ const BUILTIN_ALLOWLIST: &[&str] = &[
     "standard",
     "zlib",
 ];
-const PROBE: &str = r#"echo json_encode(['phpVersion'=>PHP_VERSION,'sapi'=>PHP_SAPI,'iniLoaded'=>php_ini_loaded_file(),'iniScanned'=>php_ini_scanned_files(),'extensionDir'=>ini_get('extension_dir'),'modules'=>get_loaded_extensions(false),'zendModules'=>get_loaded_extensions(true),'loaderPath'=>getenv('LD_LIBRARY_PATH'),'offlineFlag'=>getenv('COMPOSER_DISABLE_NETWORK'),'ambientClear'=>getenv('PHPRC')===false&&getenv('PHP_INI_SCAN_DIR')===false&&getenv('COMPOSER_AUTH')===false&&getenv('COMPOSER')===false&&getenv('LD_PRELOAD')===false&&getenv('HTTP_PROXY')===false&&getenv('HTTPS_PROXY')===false&&getenv('ALL_PROXY')===false&&getenv('GIT_CONFIG_COUNT')===false&&getenv('http_proxy')===false&&getenv('https_proxy')===false&&getenv('all_proxy')===false],JSON_THROW_ON_ERROR);"#;
+const PROBE: &str = r#"echo json_encode(['phpVersion'=>PHP_VERSION,'sapi'=>PHP_SAPI,'iniLoaded'=>php_ini_loaded_file(),'iniScanned'=>php_ini_scanned_files(),'extensionDir'=>ini_get('extension_dir'),'modules'=>get_loaded_extensions(false),'zendModules'=>get_loaded_extensions(true),'opcacheDisabled'=>function_exists('opcache_get_status')&&in_array(ini_get('opcache.enable'),['0',''],true)&&in_array(ini_get('opcache.enable_cli'),['0',''],true)&&ini_get('opcache.jit')==='disable'&&ini_get('opcache.jit_buffer_size')==='0'&&ini_get('opcache.file_cache')===''&&ini_get('opcache.preload')===''&&opcache_get_status(false)===false,'loaderPath'=>getenv('LD_LIBRARY_PATH'),'offlineFlag'=>getenv('COMPOSER_DISABLE_NETWORK'),'ambientClear'=>getenv('PHPRC')===false&&getenv('PHP_INI_SCAN_DIR')===false&&getenv('COMPOSER_AUTH')===false&&getenv('COMPOSER')===false&&getenv('LD_PRELOAD')===false&&getenv('HTTP_PROXY')===false&&getenv('HTTPS_PROXY')===false&&getenv('ALL_PROXY')===false&&getenv('GIT_CONFIG_COUNT')===false&&getenv('http_proxy')===false&&getenv('https_proxy')===false&&getenv('all_proxy')===false],JSON_THROW_ON_ERROR);"#;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewedModule {
@@ -419,6 +445,12 @@ impl Discovery {
                     .ok_or("Non-UTF8 extension path")?
             ),
         ];
+        let system_opcache = self.php_version == CI_PHP_VERSION
+            && self.php_abi == CI_ABI
+            && matches!(&loader, LoaderTrust::TrustedSystem);
+        if system_opcache {
+            args.extend(CI_OPCACHE_ARGS.iter().map(|x| (*x).to_owned()));
+        }
         for e in &extensions {
             args.extend([
                 "-d".into(),
@@ -428,7 +460,7 @@ impl Discovery {
                 ),
             ]);
         }
-        let profile=RuntimeProfileIdentity{mode:MODE.into(),php_version:self.php_version.clone(),php_api_abi:self.php_abi.clone(),extension_dir:self.extension_dir.clone(),extensions,loader,ini_policy:"php -n; no global ini or scanned files; explicit approved extensions only".into(),runtime_args:args,environment_policy:"env_clear; private empty PATH/HOME/COMPOSER_HOME/cache/temp; no auth/proxy/ambient ini or ambient loader env; fixture-only explicit reviewed compatibility; Composer offline configuration, not OS sandbox".into()};
+        let profile=RuntimeProfileIdentity{mode:MODE.into(),php_version:self.php_version.clone(),php_api_abi:self.php_abi.clone(),extension_dir:self.extension_dir.clone(),extensions,loader,ini_policy:if system_opcache {"php -n; no global ini or scanned files; explicit approved extensions; mandatory built-in Zend OPcache disabled"}else{"php -n; no global ini or scanned files; explicit approved extensions only"}.into(),runtime_args:args,environment_policy:"env_clear; private empty PATH/HOME/COMPOSER_HOME/cache/temp; no auth/proxy/ambient ini or ambient loader env; fixture-only explicit reviewed compatibility; Composer offline configuration, not OS sandbox".into()};
         let count = profile.extensions.len()
             + usize::from(matches!(
                 profile.loader,
@@ -546,6 +578,7 @@ struct ProbeObservation {
     extension_dir: String,
     modules: Vec<String>,
     zend_modules: Vec<String>,
+    opcache_disabled: bool,
     loader_path: serde_json::Value,
     offline_flag: String,
     ambient_clear: bool,
@@ -561,6 +594,8 @@ struct VerifiedObservation {
     php_version: String,
     composer_version: String,
     environment_verified: bool,
+    #[serde(default)]
+    opcache_disabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     intent_binding: Option<intent::IntentBinding>,
 }
@@ -714,6 +749,7 @@ fn command_exact(
         || !(known_information(rt, args, &diagnostics)?
             || (fixture_local && known_local_fixture_information(args, &diagnostics)?))
     {
+        ci_phase("php_command_nonzero_or_unexpected_diagnostics");
         return Err("Reviewed PHP command failed or emitted unexpected diagnostics".into());
     }
     result.ok_or_else(|| "Missing reviewed PHP stdout".into())
@@ -796,18 +832,41 @@ fn known_local_fixture_information(args: &[String], diagnostics: &[u8]) -> Resul
     }
     Ok(false)
 }
-fn module_names(v: &[String]) -> Result<BTreeSet<String>> {
+fn module_names(v: &[String], php85_system: bool) -> Result<BTreeSet<String>> {
     let mut names = BTreeSet::new();
     for name in v {
-        if name.is_empty()
-            || name.len() > 64
-            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            || !names.insert(name.to_ascii_lowercase())
-        {
-            return Err("Unknown or duplicate PHP module observation".into());
+        let canonical = if php85_system && name == "Zend OPcache" {
+            "zend_opcache".to_owned()
+        } else {
+            if name.is_empty()
+                || name.len() > 64
+                || name.eq_ignore_ascii_case("zend_opcache")
+                || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            {
+                return Err("Unknown PHP module observation".into());
+            }
+            name.to_ascii_lowercase()
+        };
+        if !names.insert(canonical) {
+            return Err("Duplicate PHP module observation".into());
         }
     }
     Ok(names)
+}
+fn exact_zend_policy(
+    php85_system: bool,
+    names: &BTreeSet<String>,
+    zend: &[String],
+    disabled: bool,
+) -> bool {
+    if php85_system {
+        zend == ["Zend OPcache"] && names.contains("zend_opcache") && disabled
+    } else {
+        zend.is_empty() && !names.contains("zend_opcache") && !disabled
+    }
+}
+fn allowed_builtin(php85_system: bool, name: &str) -> bool {
+    BUILTIN_ALLOWLIST.contains(&name) || (php85_system && matches!(name, "uri" | "zend_opcache"))
 }
 fn probe(
     rt: &ReviewedRuntime,
@@ -815,10 +874,20 @@ fn probe(
     e: &BTreeMap<OsString, OsString>,
     extensions: bool,
 ) -> Result<(ProbeObservation, BTreeSet<String>)> {
+    let php85_system = exact_system_opcache(rt.profile());
+    let base_len = 3 + if php85_system {
+        CI_OPCACHE_ARGS.len()
+    } else {
+        0
+    };
     let mut args = if extensions {
         rt.profile().runtime_args.clone()
     } else {
-        rt.profile().runtime_args[..3].to_vec()
+        rt.profile()
+            .runtime_args
+            .get(..base_len)
+            .ok_or("Missing reviewed PHP base arguments")?
+            .to_vec()
     };
     args.extend(["-r".into(), PROBE.into()]);
     let value: ProbeObservation =
@@ -837,14 +906,26 @@ fn probe(
                 .extension_dir
                 .to_str()
                 .ok_or("Non-UTF8 extension directory")?
-        || !value.zend_modules.is_empty()
         || value.loader_path != expected_loader
         || value.offline_flag != "1"
         || !value.ambient_clear
     {
+        ci_phase("php_probe_version_cli_ini_environment_mismatch");
         return Err("Reviewed PHP version/CLI/ini/module/environment observation differs".into());
     }
-    let names = module_names(&value.modules)?;
+    let names = module_names(&value.modules, php85_system).map_err(|e| {
+        ci_phase("php_probe_unknown_or_duplicate_module");
+        e
+    })?;
+    if !exact_zend_policy(
+        php85_system,
+        &names,
+        &value.zend_modules,
+        value.opcache_disabled,
+    ) {
+        ci_phase("php_probe_zend_or_opcache_policy_mismatch");
+        return Err("Exact reviewed Zend OPcache module/disabled policy differs".into());
+    }
     Ok((value, names))
 }
 fn consume_and_verify(
@@ -941,17 +1022,19 @@ fn observe_after_consumption(
     authorization: RuntimeAuthorization,
 ) -> Result<VerifiedRuntime> {
     let e = controlled_env(&rt, job)?;
-    let (_, base) = probe(&rt, job, &e, false)?;
-    if base.iter().any(|n| {
-        !BUILTIN_ALLOWLIST.contains(&n.as_str())
-            && !(rt.profile().php_version == CI_PHP_VERSION && n == "uri")
-    }) {
+    let php85_system = exact_system_opcache(rt.profile());
+    ci_phase("php_base_probe_start");
+    let (base_probe, base) = probe(&rt, job, &e, false)?;
+    if base.iter().any(|n| !allowed_builtin(php85_system, n)) {
+        ci_phase("php_builtin_allowlist_rejected");
         return Err(
             "Unexpected built-in PHP module; explicit runtime review cannot qualify this build"
                 .into(),
         );
     }
-    let (_, loaded) = probe(&rt, job, &e, true)?;
+    ci_phase("php_base_probe_ok");
+    ci_phase("php_explicit_modules_probe_start");
+    let (loaded_probe, loaded) = probe(&rt, job, &e, true)?;
     let dynamic: BTreeSet<_> = rt
         .profile()
         .extensions
@@ -966,8 +1049,10 @@ fn observe_after_consumption(
         || !loaded.contains("openssl")
         || !(loaded.contains("iconv") || loaded.contains("mbstring"))
     {
+        ci_phase("php_explicit_modules_inventory_mismatch");
         return Err("Actual loaded PHP module set differs from explicit reviewed inventory".into());
     }
+    ci_phase("php_explicit_modules_probe_ok");
     let mut args = rt.profile().runtime_args.clone();
     args.push(
         rt.identity
@@ -984,6 +1069,7 @@ fn observe_after_consumption(
         "--no-scripts".into(),
         "--no-interaction".into(),
     ]);
+    ci_phase("composer_version_start");
     let result = String::from_utf8(command(&rt, job, &e, &args, Duration::from_secs(15))?)?;
     if !result
         .lines()
@@ -991,6 +1077,7 @@ fn observe_after_consumption(
     {
         return Err("Exact approved Composer PHAR version did not match".into());
     }
+    ci_phase("composer_version_ok");
     let (mode, intent_binding) = match &authorization {
         RuntimeAuthorization::StandaloneFixture => (MODE, None),
         RuntimeAuthorization::BoundPrepare(c) => (BOUND_MODE, Some(c.binding.clone())),
@@ -1004,6 +1091,7 @@ fn observe_after_consumption(
         php_version: rt.profile().php_version.clone(),
         composer_version: COMPOSER_VERSION.into(),
         environment_verified: true,
+        opcache_disabled: base_probe.opcache_disabled && loaded_probe.opcache_disabled,
         intent_binding,
     };
     let observation_id = store.put(COMPOSER_RUNTIME_REVIEW_FIXTURE, &observation)?;
@@ -1049,6 +1137,7 @@ fn verify_bound_observation(
         || observation.php_version != runtime.php_version
         || observation.composer_version != COMPOSER_VERSION
         || !observation.environment_verified
+        || observation.opcache_disabled != exact_system_opcache(runtime)
     {
         return Err(
             "Signed reviewed runtime observation differs from consumed prepare binding".into(),
@@ -1353,6 +1442,7 @@ pub(crate) fn resolve_bound_native_candidate(
         .as_ref()
         .ok_or("Missing typed signed runtime")?
         .fingerprint()?;
+    ci_phase("source_preview_binding_start");
     let expected_profile = provider::verify_bound_source_for_prepare(
         store,
         intent_id,
@@ -1363,9 +1453,12 @@ pub(crate) fn resolve_bound_native_candidate(
     let temp = tempfile::tempdir()?;
     let job = temp.path().join("composer-bound-native");
     fs::create_dir(&job)?;
+    ci_phase("runtime_receipt_consume_start");
     let rt = consume_bound_prepare(store, receipt_id, &job)?;
+    ci_phase("runtime_receipt_observation_ok");
     let helper = job.join("key");
     fs::create_dir(&helper)?;
+    ci_phase("source_trust_native_cache_key_start");
     let (profile, bundle) = provider::approve_bound_source_for_prepare(
         store,
         intent_id,
@@ -1377,6 +1470,7 @@ pub(crate) fn resolve_bound_native_candidate(
     if profile != expected_profile {
         return Err("Bound source profile drifted".into());
     }
+    ci_phase("source_trust_native_cache_key_ok");
     let repo = &profile.source.repo;
     let m = regular_bytes(&repo.join("composer.json"))?;
     let l = regular_bytes(&repo.join("composer.lock"))?;
@@ -1394,6 +1488,7 @@ pub(crate) fn resolve_bound_native_candidate(
     if inventory(&profile.source, &cwd)? != original {
         return Err("Exact committed resolve snapshot differs".into());
     }
+    ci_phase("native_require_start");
     rt.local_native_command(
         store,
         &cwd,
@@ -1408,6 +1503,7 @@ pub(crate) fn resolve_bound_native_candidate(
     {
         return Err("Native Composer require changed an unapproved declaration or lock".into());
     }
+    ci_phase("native_require_verified_update_start");
     rt.local_native_command(
         store,
         &cwd,
@@ -1564,8 +1660,11 @@ pub(crate) fn resolve_bound_native_candidate(
         }
         Ok(first)
     };
+    ci_phase("native_update_verified_frozen_baseline_start");
     let baseline = frozen("baseline", &m, &l, "3.0.0")?;
+    ci_phase("frozen_baseline_ok_candidate_start");
     let updated = frozen("candidate", &nm, &nl, "3.0.2")?;
+    ci_phase("frozen_candidate_ok_signed_review_start");
     if inventory(&profile.source, repo)? != original
         || repository::scope(repo, &profile.source.branch)? != profile.source
     {
@@ -1597,6 +1696,56 @@ enum LocalOperation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exact_php85_system_opcache_policy() {
+        let baseline = vec!["Core".into(), "json".into()];
+        let names = module_names(&baseline, false).unwrap();
+        assert!(exact_zend_policy(false, &names, &[], false));
+        assert!(!exact_zend_policy(
+            false,
+            &names,
+            &["Zend OPcache".into()],
+            false
+        ));
+        assert!(!exact_zend_policy(false, &names, &[], true));
+        let mut modules = baseline.clone();
+        modules.push("Zend OPcache".into());
+        assert!(module_names(&modules, false).is_err());
+        let names = module_names(&modules, true).unwrap();
+        assert!(exact_zend_policy(
+            true,
+            &names,
+            &["Zend OPcache".into()],
+            true
+        ));
+        assert!(!exact_zend_policy(
+            true,
+            &names,
+            &["Zend OPcache".into()],
+            false
+        ));
+        assert!(!exact_zend_policy(true, &names, &[], true));
+        assert!(!exact_zend_policy(
+            true,
+            &names,
+            &["Zend OPcache".into(), "Xdebug".into()],
+            true
+        ));
+        assert!(!exact_zend_policy(
+            true,
+            &module_names(&baseline, true).unwrap(),
+            &["Zend OPcache".into()],
+            true
+        ));
+        for alias in ["zend_opcache", "ZEND_OPCACHE", "Zend Opcache", "X debug"] {
+            assert!(module_names(&[alias.into()], true).is_err());
+        }
+        assert!(module_names(&["Zend OPcache".into(), "Zend OPcache".into()], true).is_err());
+        assert!(allowed_builtin(true, "zend_opcache"));
+        assert!(!allowed_builtin(false, "zend_opcache"));
+        assert!(!allowed_builtin(true, "xdebug"));
+        assert_eq!(CI_OPCACHE_ARGS.len(), 12);
+    }
     use std::os::unix::fs::symlink;
     #[test]
     #[ignore = "approved exact bound synthetic runtime and captured public source; actual native offline commands"]

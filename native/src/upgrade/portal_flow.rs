@@ -488,6 +488,7 @@ pub(crate) fn fixture_bound_prepare(
     source_phrase: &str,
 ) -> Result<Value> {
     runner::composer_runtime_linux::with_bound_runtime_fixture(|| {
+        runner::composer_runtime_linux::ci_phase("authoritative_intent_source_preview_start");
         let guard = BranchLease::acquire(store, &r.project_id, &r.branch)?;
         guard.require_intent(store, &r.intent_id)?;
         crate::composer_update::local_source_provider::verify_bound_source_for_prepare(
@@ -497,14 +498,21 @@ pub(crate) fn fixture_bound_prepare(
             &r.runtime_fingerprint,
             source_phrase,
         )?;
-        prepare_with(store, r, Policy::Fixture, |s, receipt| {
+        runner::composer_runtime_linux::ci_phase("authoritative_intent_source_preview_ok_prepare_start");
+        let result = prepare_with(store, r, Policy::Fixture, |s, receipt| {
             runner::composer_runtime_linux::resolve_bound_native_candidate(
                 s,
                 receipt,
                 preview,
                 source_phrase,
             )
-        })
+        });
+        if result.is_ok() {
+            runner::composer_runtime_linux::ci_phase("signed_prepared_candidate_ok");
+        } else {
+            runner::composer_runtime_linux::ci_phase("signed_prepare_failed_consumed_or_rejected");
+        }
+        result
     })
 }
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
