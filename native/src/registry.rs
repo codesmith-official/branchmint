@@ -763,7 +763,7 @@ mod tests {
             &fs::read(root.join("runtime-node-2026-12-24/proofs.json")).unwrap(),
         )
         .unwrap();
-        let archives = root.join("archive-provenance-2026-12-24/berry/tarballs");
+        let archives = root.join("ap/berry/tarballs");
         let exact = vec![
             ("is-number".to_owned(), "6.0.0".to_owned()),
             ("escape-string-regexp".to_owned(), "4.0.0".to_owned()),

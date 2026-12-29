@@ -358,7 +358,7 @@ mod tests {
         )
         .unwrap();
         let bundle = BerryBundle::captured(
-            &fixtures.join("archive-provenance-2026-12-24/berry"),
+            &fixtures.join("ap/berry"),
             &catalog,
         )
         .unwrap();
@@ -390,7 +390,7 @@ mod tests {
         )
         .unwrap();
         let b = BerryBundle::captured(
-            &fixtures.join("archive-provenance-2026-12-24/berry"),
+            &fixtures.join("ap/berry"),
             &catalog,
         )
         .unwrap();

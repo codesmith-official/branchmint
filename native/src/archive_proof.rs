@@ -504,7 +504,7 @@ mod tests {
         path::{Path, PathBuf},
     };
     fn fixtures() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/archive-provenance-2026-12-24")
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ap")
     }
     fn checksum(data: &[u8]) -> String {
         format!("10c0/{:x}", Sha512::digest(data))
