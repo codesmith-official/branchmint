@@ -1,0 +1,16 @@
+{
+  "description": "CodeSmith developer tools",
+  "name": "codesmith",
+  "owner": {
+    "name": "CodeSmith"
+  },
+  "plugins": [
+    {
+      "description": "Local-first branch-aware dependency maintenance",
+      "displayName": "BranchMint by CodeSmith",
+      "name": "branchmint",
+      "source": "./plugins/branchmint",
+      "version": "0.1.0-alpha.9"
+    }
+  ]
+}
