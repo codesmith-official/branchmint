@@ -592,6 +592,9 @@ impl Transaction<'_> {
             &plan.registry,
             &plan.allowed_scopes,
         )?;
+        if plan.local_npm.is_some() && dunce::canonicalize(worktree)? != plan.scope.repo {
+            return Err("Local npm update requires the exact original reviewed worktree".into());
+        }
         let target = target_for(plan, worktree, true)?;
         let _worktree = lock_worktree(store, &target.repo)?;
         if target_for(plan, worktree, true)? != target {
@@ -757,6 +760,86 @@ pub fn apply(
         repair_id: None,
     }
     .apply(worktree, inputs)
+}
+/// Local-registry run status is read-only; unresolved or partial journals
+/// fail closed. The same durable journal and worktree lock used by apply
+/// protect inspection from reporting a concurrent apply as interrupted.
+pub(crate) fn local_npm_status(
+    store: &Store,
+    plan: &Plan,
+    run: &PreparedRun,
+    run_id: &str,
+) -> Result<(&'static str, bool)> {
+    if plan.local_npm.is_none() {
+        return Err("Not a local npm plan".into());
+    }
+    let _project = plan
+        .project
+        .as_ref()
+        .map(|p| store.operation_lease("projects", &p.id))
+        .transpose()?;
+    let worktree = dunce::canonicalize(&plan.scope.repo)?;
+    let _worktree = lock_worktree(store, &worktree)?;
+    let journal_exists = store
+        .journal_tokens()?
+        .iter()
+        .any(|t| t == &run.artifact_token);
+    if run.status == "blocked" {
+        let signed_plan: Plan = store.get(crate::state::PLANS, &run.plan_id)?;
+        let signed_run: PreparedRun = store.get(crate::state::RUNS, run_id)?;
+        let receipt: crate::approval::Receipt =
+            store.get(crate::state::RECEIPTS, &run.receipt_id)?;
+        if journal_exists
+            || &signed_plan != plan
+            || &signed_run != run
+            || run.artifacts.is_some()
+            || !run.lock_delta.is_empty()
+            || !run.impact.is_empty()
+            || run.source_edits != 0
+            || receipt.plan_id != run.plan_id
+            || receipt.branch != plan.scope.branch
+            || receipt.commit != plan.scope.commit
+            || run.started_at_ms < receipt.issued_at_ms
+            || run.started_at_ms >= receipt.expires_at_ms
+        {
+            return Err("Blocked local npm run has inconsistent application evidence".into());
+        }
+        store.verify_consumed(&run.receipt_id)?;
+        ensure_worktree_clear(store, &worktree)?;
+        return Ok(("blocked", false));
+    }
+    let (verified_plan, verified_run) = resolution::verified_run(store, &run.plan_id, run_id)?;
+    if &verified_plan != plan || &verified_run != run {
+        return Err("Local npm run identity mismatch".into());
+    }
+    resolution::verified_prepared_files(store, &run.plan_id, run_id)?;
+    if !journal_exists {
+        ensure_worktree_clear(store, &worktree)?;
+        if run.status != "prepared" || run.validation.state != "passed" {
+            return Err("No verified prepared local npm candidate".into());
+        }
+        return Ok(("prepared", false));
+    }
+    let _lease = lock_journal(store, &run.artifact_token)?;
+    let (id, j) = verify_journal(store, run, plan, run_id, None, &[])?;
+    if j.target.repo != worktree {
+        return Err("Recovery requires original exact worktree".into());
+    }
+    if let Some(o) = check_outcome(store, run, &id, run_id)? {
+        return Ok((
+            if o.status == "applied" {
+                "applied_local"
+            } else {
+                "rolled_back"
+            },
+            false,
+        ));
+    }
+    assert_target(plan, &j)?;
+    for key in keys(&j) {
+        known(&j, &key)?;
+    }
+    Ok(("recovery_required", true))
 }
 pub fn recover(
     store: &Store,

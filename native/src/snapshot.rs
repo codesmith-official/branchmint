@@ -38,7 +38,7 @@ struct Entry {
     oid: String,
     executable: bool,
 }
-fn entries(scope: &Scope) -> Result<Vec<Entry>> {
+fn entries(scope: &Scope, local_config: bool) -> Result<Vec<Entry>> {
     let tree = repository::git(
         &scope.repo,
         &["ls-tree", "-r", "-z", "--full-tree", &scope.commit],
@@ -70,6 +70,10 @@ fn entries(scope: &Scope) -> Result<Vec<Entry>> {
         if !safe_relative(path) || !seen.insert(path.to_lowercase()) {
             return Err("Unsafe or ambiguous validation file path".into());
         }
+        // Local-registry validation stages separately reviewed root config.
+        if local_config && path == ".npmrc" {
+            continue;
+        }
         if path
             .split('/')
             .any(|p| p.eq_ignore_ascii_case("node_modules") || p.eq_ignore_ascii_case(".npmrc"))
@@ -85,6 +89,12 @@ fn entries(scope: &Scope) -> Result<Vec<Entry>> {
     Ok(rows)
 }
 pub fn copy(scope: &Scope, dest: &Path) -> Result<usize> {
+    copy_mode(scope, dest, false)
+}
+pub(crate) fn copy_for_local_npm(scope: &Scope, dest: &Path) -> Result<usize> {
+    copy_mode(scope, dest, true)
+}
+fn copy_mode(scope: &Scope, dest: &Path, local_config: bool) -> Result<usize> {
     let current = repository::scope(&scope.repo, &scope.branch)?;
     if current.commit != scope.commit || current.reference != scope.reference {
         return Err("Selected branch moved or snapshot scope invalid".into());
@@ -99,7 +109,7 @@ pub fn copy(scope: &Scope, dest: &Path) -> Result<usize> {
         return Err("Validation destination cannot be inside source repository".into());
     }
     // Reject unsupported paths and collisions before writing any files.
-    let rows = entries(scope)?;
+    let rows = entries(scope, local_config)?;
     let mut total = 0usize;
     for row in &rows {
         let size = String::from_utf8(repository::git(&scope.repo, &["cat-file", "-s", &row.oid])?)?
@@ -143,7 +153,7 @@ pub(crate) fn tracked_paths(scope: &Scope) -> Result<Vec<String>> {
     if current.commit != scope.commit || current.reference != scope.reference {
         return Err("Selected branch moved".into());
     }
-    Ok(entries(scope)?.into_iter().map(|e| e.path).collect())
+    Ok(entries(scope, false)?.into_iter().map(|e| e.path).collect())
 }
 pub(crate) fn source_bytes(scope: &Scope, path: &str) -> Result<Vec<u8>> {
     if !crate::impact::source_path(path) {
@@ -153,7 +163,7 @@ pub(crate) fn source_bytes(scope: &Scope, path: &str) -> Result<Vec<u8>> {
     if current.commit != scope.commit || current.reference != scope.reference {
         return Err("Selected branch moved".into());
     }
-    let row = entries(scope)?
+    let row = entries(scope, false)?
         .into_iter()
         .find(|e| e.path == path)
         .ok_or("Existing tracked source file required")?;

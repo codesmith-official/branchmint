@@ -56,6 +56,8 @@ pub struct Plan {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project: Option<crate::project::Binding>,
     pub changes: Vec<Change>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_npm: Option<crate::local_npm_config::Profile>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -191,6 +193,7 @@ fn draft(
         allowed_scopes: r.allowed_scopes.clone(),
         project: r.project.clone(),
         changes,
+        local_npm: None,
     })
 }
 pub fn create_plan(
@@ -200,6 +203,160 @@ pub fn create_plan(
 ) -> Result<(String, Plan)> {
     let s: StoredScan = store.get(SCANS, scan_id)?;
     let plan = draft(scan_id, &s, selections, now_ms()?)?;
+    check_fresh(store, &plan)?;
+    let id = store.put(PLANS, &plan)?;
+    Ok((id, plan))
+}
+/// Explicit local registry lane uses a signed committed report for identities,
+/// but permits user-entered stable exact versions when registry metadata was
+/// intentionally withheld. No registry request is made by drafting a plan.
+fn draft_local(
+    scan_id: &str,
+    stored: &StoredScan,
+    selections: &[Selection],
+    created_at_ms: u64,
+    profile: crate::local_npm_config::Profile,
+) -> Result<Plan> {
+    let r = &stored.report;
+    if !r.root_node
+        || r.ecosystem != "npm"
+        || r.mode != "committed"
+        || r.project.is_none()
+        || r.scope.dirty
+        || r.scope.checked_out.as_deref() != Some(r.scope.branch.as_str())
+        || r.root_coverage_incomplete
+        || !r.coverage_warnings.is_empty()
+        || selections.is_empty()
+        || selections.len() > 100
+        || r.rows.len() > 1000
+        || r.rows
+            .iter()
+            .map(|row| &row.id)
+            .collect::<BTreeSet<_>>()
+            .len()
+            != r.rows.len()
+    {
+        return Err("Fresh clean registered root npm report and exact selections required".into());
+    }
+    let mut seen = BTreeSet::new();
+    let mut changes = Vec::new();
+    for sel in selections {
+        if !seen.insert(&sel.id) {
+            return Err("Duplicate selection".into());
+        }
+        let row = r
+            .rows
+            .iter()
+            .find(|row| row.id == sel.id)
+            .ok_or("Selection not in scan")?;
+        let name = row
+            .name
+            .as_deref()
+            .filter(|n| npm::package_name(n))
+            .ok_or("Invalid package identity")?;
+        let from = row.locked.as_deref().ok_or("Unresolved locked version")?;
+        let declared = row.declared.as_str().ok_or("Invalid package declaration")?;
+        let target = sel
+            .target
+            .as_deref()
+            .ok_or("Enter an exact stable version")?;
+        if row.id != format!("{}:{name}", row.category)
+            || !npm::WRITABLE.contains(&row.category.as_str())
+            || !npm::stable(from)
+                .zip(npm::range(declared))
+                .is_some_and(|(v, r)| r.satisfies(&v))
+        {
+            return Err("Unsupported direct package selection".into());
+        }
+        changes.push(Change {
+            id: row.id.clone(),
+            category: row.category.clone(),
+            name: name.into(),
+            from: from.into(),
+            declared: declared.into(),
+            target: target.into(),
+            update_type: diff(from, target)?,
+        });
+    }
+    changes.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(Plan {
+        created_at_ms,
+        scan_id: scan_id.into(),
+        scope: r.scope.clone(),
+        source_digests: r.source_digests.clone(),
+        registry: r.registry.clone(),
+        allowed_scopes: r.allowed_scopes.clone(),
+        project: r.project.clone(),
+        changes,
+        local_npm: Some(profile),
+    })
+}
+pub(crate) fn local_source(plan: &Plan) -> Result<(Vec<u8>, Vec<u8>)> {
+    let profile = plan.local_npm.as_ref().ok_or("Not a local registry plan")?;
+    let current = crate::repository::scope(&plan.scope.repo, &plan.scope.branch)?;
+    if current.commit != plan.scope.commit || current.reference != plan.scope.reference {
+        return Err("Selected branch moved; rescan".into());
+    }
+    for f in [
+        "npm-shrinkwrap.json",
+        "pnpm-lock.yaml",
+        "yarn.lock",
+        "bun.lock",
+        "bun.lockb",
+        "pnpm-workspace.yaml",
+    ] {
+        if crate::repository::snapshot_has(&plan.scope, f, false)? {
+            return Err("Competing or workspace lockfiles are unsupported".into());
+        }
+    }
+    let m = crate::repository::snapshot_file(&plan.scope, "package.json", false)?
+        .ok_or("Missing committed manifest")?;
+    let l = crate::repository::snapshot_file(&plan.scope, "package-lock.json", false)?
+        .ok_or("Missing committed npm lock")?;
+    if scan::hash(&m) != plan.source_digests.manifest
+        || plan.source_digests.lock.as_deref() != Some(scan::hash(&l).as_str())
+    {
+        return Err("Selected manifest or lock changed; rescan".into());
+    }
+    crate::local_npm_verify::validate_input(&m, &l, &plan.changes, &profile.origins()?)?;
+    crate::local_npm_verify::verify_origin_mapping(
+        &l,
+        &profile.default_registry,
+        &profile.scoped_registries,
+    )?;
+    Ok((m, l))
+}
+pub fn create_local_plan(
+    store: &Store,
+    project_id: &str,
+    branch: &str,
+    scan_id: &str,
+    selections: &[Selection],
+) -> Result<(String, Plan)> {
+    let _lease = store.operation_lease("projects", project_id)?;
+    let latest = crate::project::latest_report(store, project_id, Some(branch))?
+        .ok_or("Latest report required")?;
+    if latest.scan_id != scan_id
+        || latest.stale
+        || latest.working_tree_dirty
+        || latest.stored.report.scope.branch != branch
+        || latest
+            .stored
+            .report
+            .project
+            .as_ref()
+            .is_none_or(|p| p.id != project_id)
+    {
+        return Err("Fresh selected branch report required".into());
+    }
+    let config = crate::local_npm_config::Config::discover(&latest.stored.report.scope.repo)?;
+    let plan = draft_local(
+        scan_id,
+        &latest.stored,
+        selections,
+        now_ms()?,
+        config.profile,
+    )?;
     check_fresh(store, &plan)?;
     let id = store.put(PLANS, &plan)?;
     Ok((id, plan))
@@ -214,7 +371,17 @@ pub fn check_fresh(store: &Store, plan: &Plan) -> Result<()> {
             target: Some(c.target.clone()),
         })
         .collect();
-    let expected = draft(&plan.scan_id, &stored, &selections, plan.created_at_ms)?;
+    let expected = if let Some(profile) = &plan.local_npm {
+        draft_local(
+            &plan.scan_id,
+            &stored,
+            &selections,
+            plan.created_at_ms,
+            profile.clone(),
+        )?
+    } else {
+        draft(&plan.scan_id, &stored, &selections, plan.created_at_ms)?
+    };
     if expected != *plan {
         return Err("Plan no longer matches original verified scan".into());
     }
@@ -226,12 +393,21 @@ pub fn check_fresh(store: &Store, plan: &Plan) -> Result<()> {
         &plan.registry,
         &plan.allowed_scopes,
     )?;
-    scan::verify_plan_snapshot(&plan.scope, &plan.source_digests, &plan.changes)
+    if plan.local_npm.is_some() {
+        local_source(plan).map(|_| ())
+    } else {
+        scan::verify_plan_snapshot(&plan.scope, &plan.source_digests, &plan.changes)
+    }
 }
 pub fn approve(store: &Store, plan_id: &str, confirmation: &str) -> Result<(String, Receipt)> {
     let p: Plan = store.get(PLANS, plan_id)?;
     check_fresh(store, &p)?;
-    if confirmation != format!("APPROVE {}", &plan_id[..12]) {
+    let prefix = if p.local_npm.is_some() {
+        "AUTHORIZE LOCAL NPM "
+    } else {
+        "APPROVE "
+    };
+    if confirmation != format!("{prefix}{}", &plan_id[..12]) {
         return Err("Approval phrase mismatch".into());
     }
     let issued = now_ms()?;

@@ -413,6 +413,13 @@ pub fn record_failure(store: &Store, run_id: &str) -> Result<Observe> {
         return Ok(observe_result("skipped", Some("no failure event"), None));
     }
     let p: Plan = store.get(PLANS, &run.plan_id)?;
+    if p.local_npm.is_some() {
+        return Ok(observe_result(
+            "skipped",
+            Some("local registry workflow is not an outbound event"),
+            None,
+        ));
+    }
     approval::check_fresh(store, &p)?;
     run_event(
         store,
@@ -425,6 +432,13 @@ pub fn record_failure(store: &Store, run_id: &str) -> Result<Observe> {
 }
 pub fn record_applied(store: &Store, plan_id: &str, run_id: &str) -> Result<Observe> {
     let (p, run) = crate::resolution::verified_run(store, plan_id, run_id)?;
+    if p.local_npm.is_some() {
+        return Ok(observe_result(
+            "skipped",
+            Some("local registry workflow is not an outbound event"),
+            None,
+        ));
+    }
     let at = crate::transaction::applied_evidence(store, &p, &run, run_id, None, &[])?;
     run_event(store, &p, run_id, "applied", at, &run.validation.state)
 }

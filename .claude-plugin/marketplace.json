@@ -1,22 +1,15 @@
 {
-  "description": "CodeSmith developer tools",
   "name": "codesmith",
+  "description": "CodeSmith developer tools",
   "owner": {
     "name": "CodeSmith"
   },
   "plugins": [
     {
-      "description": "Local-first branch-aware dependency maintenance",
-      "displayName": "BranchMint by CodeSmith",
       "name": "branchmint",
-      "source": {
-        "path": "plugins/branchmint",
-        "ref": "distribution/claude-v0.1.0-alpha.7",
-        "sha": "83fed0fd7b89253400f730c86c4edfab8676f900",
-        "source": "git-subdir",
-        "url": "https://github.com/codesmith-official/branchmint.git"
-      },
-      "version": "0.1.0-alpha.7"
+      "source": "./",
+      "description": "Local-first branch-aware dependency maintenance",
+      "version": "0.1.0-alpha.8"
     }
   ]
 }

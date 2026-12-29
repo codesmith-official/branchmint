@@ -104,6 +104,37 @@ enum Action {
         intent_id: String,
         confirmation: String,
     },
+    LocalNpmVersionsReview {
+        project_id: String,
+        branch: String,
+        scan_id: String,
+        row_ids: Vec<String>,
+        confirmation: String,
+    },
+    LocalNpmVersions {
+        project_id: String,
+        branch: String,
+        lookup_id: String,
+        confirmation: String,
+    },
+    LocalNpmStatus {
+        project_id: String,
+        branch: String,
+        run_id: String,
+    },
+    LocalNpmRecover {
+        project_id: String,
+        branch: String,
+        run_id: String,
+        confirmation: String,
+    },
+    LocalNpmPlan {
+        project_id: String,
+        branch: String,
+        scan_id: String,
+        selections: Vec<approval::Selection>,
+        confirmation: String,
+    },
     Plan {
         project_id: String,
         scan_id: String,
@@ -530,6 +561,63 @@ fn perform(store: &Store, request: Action) -> Result<Value> {
             &branch,
             &confirmation
         )?)),
+        Action::LocalNpmVersionsReview{project_id,branch,scan_id,row_ids,confirmation}=>{
+            Ok(json!(crate::local_npm_lookup::review(store,&project_id,&branch,&scan_id,&row_ids,&confirmation).map_err(|_|"Local npm version review refused; check exact clean project and supported registry configuration")?))
+        },
+        Action::LocalNpmVersions{project_id,branch,lookup_id,confirmation}=>{
+            Ok(json!(crate::local_npm_lookup::check(store,&project_id,&branch,&lookup_id,&confirmation).map_err(|_|"Local npm version lookup refused or unavailable. Do not repeat a consumed request; review a fresh local lookup.")?))
+        },
+        Action::LocalNpmStatus {
+            project_id,
+            branch,
+            run_id,
+        } => {
+            let run = run_for(store, &project_id, &run_id)?;
+            let plan = project_plan(store, &project_id, &run.plan_id)?;
+            if plan.local_npm.is_none() || plan.scope.branch != branch {
+                return Err("Local npm run scope mismatch".into());
+            }
+            let (status, recovery_available) =
+                transaction::local_npm_status(store, &plan, &run, &run_id)?;
+            Ok(
+                json!({"status":status,"runId":run_id,"planId":run.plan_id,"recoveryAvailable":recovery_available}),
+            )
+        }
+        Action::LocalNpmRecover {
+            project_id,
+            branch,
+            run_id,
+            confirmation,
+        } => {
+            let run = run_for(store, &project_id, &run_id)?;
+            let plan = project_plan(store, &project_id, &run.plan_id)?;
+            if plan.local_npm.is_none() || plan.scope.branch != branch {
+                return Err("Local npm run scope mismatch".into());
+            }
+            let result = transaction::recover(
+                store,
+                &run.plan_id,
+                &run_id,
+                &plan.scope.repo,
+                &confirmation,
+            )?;
+            Ok(serde_json::to_value(result)?)
+        }
+        Action::LocalNpmPlan {
+            project_id,
+            branch,
+            scan_id,
+            selections,
+            confirmation,
+        } => {
+            if confirmation != "REVIEW LOCAL NPM" {
+                return Err("Explicit local npm configuration review required".into());
+            }
+            let (id, plan) =
+                approval::create_local_plan(store, &project_id, &branch, &scan_id, &selections)
+                    .map_err(|e| crate::local_npm_config::safe_error(e.as_ref()))?;
+            Ok(json!({"planId":id,"plan":plan}))
+        }
         Action::Plan {
             project_id,
             scan_id,

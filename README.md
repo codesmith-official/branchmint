@@ -384,3 +384,7 @@ The report can separate the repository-root Node dependencies, tracked nested No
 ### Additional report-only managers (unreleased private development)
 
 Yarn Classic v1 and supported Berry metadata 4/6/8/10 locks, Bun text lockfile v1 or v2/configVersion 1, and NuGet tracked project lock snapshots now have separate read-only reporting. Yarn/Bun require individually reviewed exact package names for public npm metadata, separately per manager; NuGet requires exact lowercase package IDs for the listed stable public catalog, which cannot prove actual source feed or compatibility. No Yarn/Bun/NuGet approval, upgrade, restore, install, automatic schedule or notification payload. Binary bun.lockb, unsupported/shared workspace or custom registry, complex constraints and unresolved locks stay unknown. See [Yarn/Bun limits](docs/YARN-BUN-REPORT-DESIGN.md) and [NuGet limits](docs/NUGET-REPORTS.md). More ecosystems remain planned, not supported by this implementation.
+
+## Alpha.8 release candidate: local npm registry workflow
+
+This source candidate is not the currently published Alpha.7 marketplace release. It adds explicit, review-bound native npm version discovery and selected exact-version updates using supported local HTTPS registry/token configuration. It does not perform scheduled private lookups or automatically apply changes. See [Local npm registry workflow and limits](docs/LOCAL-NPM-REGISTRY.md) for setup, credential handling, exact diff, trusted checks and recovery. Additional package managers remain report-only in the production plugin.

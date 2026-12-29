@@ -139,6 +139,44 @@ impl Npm {
             cli: dunce::canonicalize(cli)?,
         })
     }
+    fn local_identity(&self) -> Result<(String, String, String)> {
+        use sha2::{Digest, Sha256};
+        let mut identity = Vec::new();
+        for p in [&self.node, &self.cli] {
+            let name = p.to_str().ok_or("Unsupported npm runtime path")?;
+            #[cfg(windows)]
+            if !matches!(p.components().next(),Some(std::path::Component::Prefix(pref)) if matches!(pref.kind(),std::path::Prefix::Disk(_)|std::path::Prefix::VerbatimDisk(_)))
+            {
+                return Err("Local npm runtime must use a local drive path".into());
+            }
+            if dunce::canonicalize(p)? != *p || !fs::metadata(p)?.is_file() {
+                return Err("Local npm runtime identity changed".into());
+            }
+            let mut file = fs::File::open(p)?;
+            let mut hash = Sha256::new();
+            let mut buf = [0u8; 65536];
+            let mut total = 0usize;
+            loop {
+                let n = file.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                total = total.checked_add(n).ok_or("Runtime size overflow")?;
+                if total > 512 * 1024 * 1024 {
+                    return Err("Local npm runtime file exceeds review limit".into());
+                }
+                hash.update(&buf[..n]);
+            }
+            identity.extend_from_slice(&(name.len() as u64).to_le_bytes());
+            identity.extend_from_slice(name.as_bytes());
+            identity.extend_from_slice(&hash.finalize());
+        }
+        Ok((
+            self.node.to_string_lossy().into_owned(),
+            self.cli.to_string_lossy().into_owned(),
+            scan::hash(&identity),
+        ))
+    }
     fn command(
         &self,
         cwd: &Path,
@@ -214,6 +252,9 @@ impl Npm {
         }
         Ok(())
     }
+}
+pub(crate) fn local_npm_runtime_identity() -> Result<(String, String, String)> {
+    Npm::discover()?.local_identity()
 }
 fn job_environment(job: &Path) -> Result<BTreeMap<OsString, OsString>> {
     let mut result = BTreeMap::new();
@@ -441,6 +482,304 @@ fn run_inner(
     approval::check_fresh(store, plan)?;
     Ok(())
 }
+const LOCAL_NPM: &[&str] = &[
+    "--ignore-scripts",
+    "--no-audit",
+    "--no-fund",
+    "--strict-ssl=true",
+    "--allow-git=none",
+    "--allow-remote=none",
+    "--allow-file=none",
+    "--allow-directory=none",
+    "--logs-max=0",
+    "--loglevel=silent",
+];
+
+/// Explicit one-time local npm metadata check. The real package manager is
+/// authoritative; only a bounded stable-version list leaves the child process.
+pub(crate) fn local_npm_versions(
+    config: &crate::local_npm_config::Config,
+    manifest: &[u8],
+    rows: &[crate::local_npm_lookup::LookupRow],
+) -> Result<Vec<crate::local_npm_lookup::LookupResultRow>> {
+    use crate::local_npm_lookup::{LookupResultRow, parse_versions};
+    if rows.is_empty() || rows.len() > 20 {
+        return Err("Select 1-20 exact npm packages".into());
+    }
+    let npm = Npm::discover()?;
+    if npm.local_identity()?.2 != config.profile.runtime_fingerprint {
+        return Err("Local npm runtime changed; review a fresh plan".into());
+    }
+    let job = tempfile::Builder::new()
+        .prefix("branchmint-local-version-")
+        .tempdir()?;
+    let job_path = dunce::canonicalize(job.path())?;
+    let mut env = job_environment(&job_path)?;
+    crate::local_npm_config::clear_ambient_routing(&mut env);
+    env.insert("npm_config_fetch_retries".into(), "0".into());
+    let cwd = job_path.join("metadata");
+    fs::create_dir(&cwd)?;
+    fs::write(cwd.join("package.json"), manifest)?;
+    npm.require_controls(&cwd, &env)?;
+    config.stage(&job_path, &[&cwd], &mut env)?;
+    let result = (|| -> Result<Vec<LookupResultRow>> {
+        let mut result = Vec::new();
+        for row in rows {
+            // User selected exact stable package identity, never an npm option,
+            // alias, URL or shell argument. npm owns configured registry lookup.
+            if !crate::npm::package_name(&row.name) {
+                return Err("Invalid local package identity".into());
+            }
+            let mut args = vec!["view", row.name.as_str(), "versions", "--json"];
+            args.extend_from_slice(LOCAL_NPM);
+            let observed = npm
+                .command(&cwd, &args, &env, Duration::from_secs(30))
+                .ok()
+                .and_then(|(code, stdout)| {
+                    if code == Some(0) {
+                        parse_versions(&stdout, &row.locked, &row.declared).ok()
+                    } else {
+                        None
+                    }
+                });
+            let (versions, recommended, status) = if let Some((v, r)) = observed {
+                (v, r, "checked")
+            } else {
+                (vec![], None, "unavailable")
+            };
+            result.push(LookupResultRow {
+                id: row.id.clone(),
+                locked: row.locked.clone(),
+                versions,
+                recommended,
+                status: status.into(),
+            });
+        }
+        Ok(result)
+    })();
+    config.clear(&job_path, &[&cwd], &mut env)?;
+    result
+}
+fn verify_local_pair(
+    plan: &Plan,
+    before_m: &[u8],
+    before_l: &[u8],
+    after_m: &[u8],
+    after_l: &[u8],
+) -> Result<Vec<LockDelta>> {
+    let profile = plan.local_npm.as_ref().ok_or("Local npm profile missing")?;
+    let delta = crate::local_npm_verify::verify_pair(
+        before_m,
+        before_l,
+        after_m,
+        after_l,
+        &plan.changes,
+        &profile.origins()?,
+    )?;
+    crate::local_npm_verify::verify_origin_mapping(
+        after_l,
+        &profile.default_registry,
+        &profile.scoped_registries,
+    )?;
+    Ok(delta)
+}
+fn local_install(
+    npm: &Npm,
+    dir: &Path,
+    env: &BTreeMap<OsString, OsString>,
+    m: &[u8],
+    l: &[u8],
+) -> Suite {
+    let mut args = vec!["ci"];
+    args.extend_from_slice(LOCAL_NPM);
+    let mut checks = vec![npm.check(
+        dir,
+        &args,
+        env,
+        "npm ci (local registry, scripts disabled)",
+        180,
+    )];
+    if checks[0].status != "passed" {
+        return Suite {
+            state: "failed".into(),
+            checks,
+        };
+    }
+    let unchanged = file_bytes(&dir.join("package.json")).is_ok_and(|x| x == m)
+        && file_bytes(&dir.join("package-lock.json")).is_ok_and(|x| x == l);
+    checks.push(Check {
+        name: "npm ci preserves exact manifest and lock".into(),
+        status: if unchanged { "passed" } else { "failed" }.into(),
+        exit_code: Some(if unchanged { 0 } else { 1 }),
+    });
+    Suite {
+        state: if unchanged { "passed" } else { "failed" }.into(),
+        checks,
+    }
+}
+fn local_trusted_checks(
+    npm: &Npm,
+    dir: &Path,
+    manifest: &Value,
+    env: &BTreeMap<OsString, OsString>,
+    suite: &mut Suite,
+    m: &[u8],
+    l: &[u8],
+) {
+    if suite.state != "passed" {
+        return;
+    }
+    for check in ["test", "typecheck", "lint", "build"] {
+        if manifest
+            .get("scripts")
+            .and_then(|s| s.get(check))
+            .and_then(Value::as_str)
+            .is_some()
+        {
+            suite
+                .checks
+                .push(npm.check(dir, &["run", check, "--ignore-scripts"], env, check, 120));
+        }
+    }
+    let unchanged = file_bytes(&dir.join("package.json")).is_ok_and(|x| x == m)
+        && file_bytes(&dir.join("package-lock.json")).is_ok_and(|x| x == l);
+    suite.checks.push(Check {
+        name: "exact candidate after trusted checks".into(),
+        status: if unchanged { "passed" } else { "failed" }.into(),
+        exit_code: Some(if unchanged { 0 } else { 1 }),
+    });
+    suite.state = if suite.checks.iter().all(|c| c.status == "passed") {
+        "passed"
+    } else {
+        "failed"
+    }
+    .into();
+}
+/// Separate user-authorized npm process: registry credentials are staged only
+/// in private temporary configuration and removed before any project scripts.
+type LocalResolved = (Vec<u8>, Vec<u8>, Vec<LockDelta>, Suite, Suite);
+fn run_local_npm(store: &Store, plan: &Plan, run: &mut PreparedRun) -> Result<()> {
+    let profile = plan
+        .local_npm
+        .as_ref()
+        .ok_or("Local registry plan required")?;
+    let current = repository::scope(&plan.scope.repo, &plan.scope.branch)?;
+    if current.dirty
+        || current.checked_out.as_deref() != Some(plan.scope.branch.as_str())
+        || current.commit != plan.scope.commit
+    {
+        return Err("Clean exact selected worktree required".into());
+    }
+    let config = crate::local_npm_config::Config::discover(&plan.scope.repo)?;
+    if config.profile != *profile {
+        return Err("Local npm config or credential source changed; review a fresh plan".into());
+    }
+    let (before_m, before_l) = approval::local_source(plan)?;
+    let expected = crate::local_npm_verify::validate_input(
+        &before_m,
+        &before_l,
+        &plan.changes,
+        &profile.origins()?,
+    )?;
+    let npm = Npm::discover()?;
+    if npm.local_identity()?.2 != profile.runtime_fingerprint {
+        return Err("Local npm runtime changed; review a fresh plan".into());
+    }
+    let job = tempfile::Builder::new()
+        .prefix("branchmint-local-npm-")
+        .tempdir()?;
+    let job_path = dunce::canonicalize(job.path())?;
+    if job_path.starts_with(&plan.scope.repo) {
+        return Err("Unsafe isolated npm location".into());
+    }
+    let mut env = job_environment(&job_path)?;
+    crate::local_npm_config::clear_ambient_routing(&mut env);
+    let prep = job_path.join("prepared");
+    let base = job_path.join("baseline");
+    let updated = job_path.join("updated");
+    for d in [&prep, &base, &updated] {
+        fs::create_dir(d)?;
+    }
+    // Test required npm controls before exposing credentials.
+    npm.require_controls(&prep, &env)?;
+    snapshot::copy_for_local_npm(&plan.scope, &base)?;
+    snapshot::copy_for_local_npm(&plan.scope, &updated)?;
+    fs::write(prep.join("package.json"), &expected)?;
+    fs::write(prep.join("package-lock.json"), &before_l)?;
+    config.stage(&job_path, &[&prep, &base, &updated], &mut env)?;
+    let attempt = (|| -> Result<LocalResolved> {
+        let mut args = vec!["install", "--package-lock-only"];
+        args.extend_from_slice(LOCAL_NPM);
+        let check = npm.check(
+            &prep,
+            &args,
+            &env,
+            "npm package-lock-only (reviewed local npm)",
+            180,
+        );
+        if check.status != "passed" {
+            return Err("Local npm resolution failed".into());
+        }
+        let m = file_bytes(&prep.join("package.json"))?;
+        let l = file_bytes(&prep.join("package-lock.json"))?;
+        let delta = verify_local_pair(plan, &before_m, &before_l, &m, &l)?;
+        fs::write(updated.join("package.json"), &m)?;
+        fs::write(updated.join("package-lock.json"), &l)?;
+        let baseline = local_install(&npm, &base, &env, &before_m, &before_l);
+        let after = if baseline.state == "passed" {
+            local_install(&npm, &updated, &env, &m, &l)
+        } else {
+            Suite::not_run()
+        };
+        Ok((m, l, delta, baseline, after))
+    })();
+    // Clear temporary credential files and explicit env even after failure.
+    config.clear(&job_path, &[&prep, &base, &updated], &mut env)?;
+    let (m, l, delta, mut baseline, mut after) = attempt?;
+    // Project code runs only after credential configuration has been removed.
+    // As with the existing public validator, a snapshot is not an OS sandbox.
+    local_trusted_checks(
+        &npm,
+        &base,
+        &serde_json::from_slice(&before_m)?,
+        &env,
+        &mut baseline,
+        &before_m,
+        &before_l,
+    );
+    if baseline.state == "passed" {
+        local_trusted_checks(
+            &npm,
+            &updated,
+            &serde_json::from_slice(&m)?,
+            &env,
+            &mut after,
+            &m,
+            &l,
+        );
+    }
+    let passed = baseline.state == "passed" && after.state == "passed";
+    run.validation = Validation {
+        state: if passed { "passed" } else { "failed" }.into(),
+        baseline,
+        updated: after,
+    };
+    if !passed {
+        run.status = "blocked".into();
+        run.note = Some("Isolated local npm validation failed; repository unchanged".into());
+        return Ok(());
+    }
+    approval::check_fresh(store, plan)?;
+    store.write_run_artifact(&run.artifact_token, "package.json", &m)?;
+    store.write_run_artifact(&run.artifact_token, "package-lock.json", &l)?;
+    run.artifacts = Some(Digests {
+        manifest: scan::hash(&m),
+        lock: Some(scan::hash(&l)),
+    });
+    run.lock_delta = delta;
+    run.status = "prepared".into();
+    Ok(())
+}
 pub fn prepare(
     store: &Store,
     plan_id: &str,
@@ -455,12 +794,24 @@ pub fn prepare(
         .map(|p| store.operation_lease("projects", &p.id))
         .transpose()?;
     approval::verify(store, plan_id, receipt_id)?;
-    if validate
-        && checks_confirmation != Some(format!("RUN TRUSTED CHECKS {}", &plan_id[..12]).as_str())
+    let local = plan.local_npm.is_some();
+    let check_prefix = if local {
+        "RUN LOCAL NPM AND TRUSTED CHECKS "
+    } else {
+        "RUN TRUSTED CHECKS "
+    };
+    if (local && !validate)
+        || (validate
+            && checks_confirmation != Some(format!("{check_prefix}{}", &plan_id[..12]).as_str()))
     {
         return Err("Running project scripts requires separate explicit consent; snapshot is not a security sandbox".into());
     }
-    let input = scan::preparation_input(&plan)?;
+    let input = if local {
+        approval::local_source(&plan)?;
+        None
+    } else {
+        Some(scan::preparation_input(&plan)?)
+    };
     approval::verify(store, plan_id, receipt_id)?;
     let started_at_ms = approval::now_ms()?;
     store.consume_receipt(receipt_id)?;
@@ -476,11 +827,24 @@ pub fn prepare(
         lock_delta: vec![],
         note: None,
         source_edits: 0,
-        impact: crate::impact::inspect(&plan)?,
+        impact: if local {
+            vec![]
+        } else {
+            crate::impact::inspect(&plan)?
+        },
     };
-    if let Err(error) = run_inner(store, &plan, &input, &mut run, validate) {
+    let result = if let Some(input) = input {
+        run_inner(store, &plan, &input, &mut run, validate)
+    } else {
+        run_local_npm(store, &plan, &mut run)
+    };
+    if let Err(error) = result {
         run.status = "blocked".into();
-        run.note = Some(error.to_string().chars().take(400).collect());
+        run.note = Some(if local {
+            "Local npm preparation blocked. Review supported registry configuration, selected exact versions and isolated validation; no repository files changed.".into()
+        } else {
+            error.to_string().chars().take(400).collect()
+        });
     }
     let id = store.put(RUNS, &run)?;
     Ok((id, run))
@@ -508,6 +872,13 @@ fn verified_artifact_bytes(
     if scan::hash(&m) != digest.manifest || digest.lock.as_deref() != Some(scan::hash(&l).as_str())
     {
         return Err("Prepared artifacts modified".into());
+    }
+    if p.local_npm.is_some() {
+        let (before_m, before_l) = approval::local_source(p)?;
+        if verify_local_pair(p, &before_m, &before_l, &m, &l)? != run.lock_delta {
+            return Err("Prepared local lock delta changed".into());
+        }
+        return Ok((m, l));
     }
     let input = scan::preparation_input(p)?;
     let expected = exact_manifest(p, &input)?;
@@ -537,7 +908,8 @@ fn verified_run_mode(
     let p: Plan = store.get(PLANS, plan_id)?;
     let run: PreparedRun = store.get(RUNS, run_id)?;
     if run.plan_id != plan_id
-        || p.registry != "public-npm"
+        || (p.local_npm.is_none() && p.registry != "public-npm")
+        || (p.local_npm.is_some() && (repair || run.validation.state != "passed"))
         || run.status
             != if repair {
                 "compatibility_review_required"
@@ -547,7 +919,11 @@ fn verified_run_mode(
         || run.source_edits != 0
         || run.artifacts.as_ref().is_none_or(|a| a.lock.is_none())
         || run.lock_delta.is_empty()
-        || !crate::impact::matches_plan(&run.impact, &p)
+        || if p.local_npm.is_some() {
+            !run.impact.is_empty()
+        } else {
+            !crate::impact::matches_plan(&run.impact, &p)
+        }
     {
         return Err("Run not eligible for application or recovery".into());
     }

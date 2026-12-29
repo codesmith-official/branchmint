@@ -192,6 +192,7 @@ const ROOT_FILES: &[&str] = &[
     "npm-shrinkwrap.json",
     "yarn.lock",
     "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
     "bun.lock",
     "bun.lockb",
     ".npmrc",

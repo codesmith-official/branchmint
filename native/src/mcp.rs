@@ -220,6 +220,9 @@ impl Server {
     }
     fn plan(&self, id: &str) -> NativeResult<Plan> {
         let p: Plan = self.store.get(state::PLANS, id)?;
+        if p.local_npm.is_some() {
+            return Err("Local registry plans are only available in the human portal".into());
+        }
         self.ensure_scope(p.project.as_ref(), &p.scope)?;
         Ok(p)
     }
