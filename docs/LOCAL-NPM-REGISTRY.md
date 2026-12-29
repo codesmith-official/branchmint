@@ -33,15 +33,15 @@ The scanner still shows unsupported rows and the local review reports the specif
 
 ## Other package managers
 
-The public Alpha.8 release supports the explicit locally reviewed npm registry lane. This credential/configuration lane remains npm-only. The unreleased Alpha.9 candidate adds narrow direct public root Linux x64 manager workflows; other scopes and platforms remain report-only. The native qualification uses the actual installed package manager, not a new resolver. The narrow public alternate-manager lanes bind the fixed npm public registry routing independently of the local npm credential lane:
+Public Alpha.9 retains the explicit locally reviewed npm registry lane introduced in Alpha.8. This credential/configuration lane remains npm-only. Public Alpha.9 adds narrow direct public root Linux x64 manager workflows; other scopes and platforms remain report-only. The native qualification uses the actual installed package manager, not a new resolver. The narrow public alternate-manager lanes bind the fixed npm public registry routing independently of the local npm credential lane:
 
 | Manager | Actual guarded command (exact selected targets in temporary project) | Frozen verification | Status |
 |---|---|---|---|
 | npm | npm install --package-lock-only | npm ci | public Alpha.8 native local registry path |
-| pnpm v9 | pnpm update --save-exact --lockfile-only --ignore-scripts --ignore-pnpmfile name@version | pnpm install --frozen-lockfile | Alpha.9 candidate Linux x64 only, exact committed v9 pin (tested 9.15.9) |
-| Yarn Classic | yarn upgrade --exact --ignore-scripts --non-interactive --no-default-rc name@version | yarn install --frozen-lockfile | Alpha.9 candidate Linux x64 only, exact 1.22.22 |
+| pnpm v9 | pnpm update --save-exact --lockfile-only --ignore-scripts --ignore-pnpmfile name@version | pnpm install --frozen-lockfile | Alpha.9 Linux x64 only, exact committed v9 pin (tested 9.15.9) |
+| Yarn Classic | yarn upgrade --exact --ignore-scripts --non-interactive --no-default-rc name@version | yarn install --frozen-lockfile | Alpha.9 Linux x64 only, exact 1.22.22 |
 | Yarn Berry | yarn up --exact --mode=skip-build name@version | yarn install --immutable --immutable-cache --mode=skip-build | exact direct fixture passed; generalized qualification pending, report-only |
-| Bun text lock | bun update --exact --lockfile-only --ignore-scripts name@version | bun install --frozen-lockfile | Alpha.9 candidate Linux x64 only, exact 1.5.0 text lock v2 |
+| Bun text lock | bun update --exact --lockfile-only --ignore-scripts name@version | bun install --frozen-lockfile | Alpha.9 Linux x64 only, exact 1.5.0 text lock v2 |
 | Composer | composer update exact selected names --no-install --no-plugins --no-scripts | composer install --prefer-dist --no-plugins --no-scripts; validate and check-platform-reqs --lock | native fixture passed; production gate remains disabled |
 | NuGet | dotnet restore | dotnet restore --locked-mode | synthetic restore passed; package signature/revocation evidence unresolved, report-only |
 

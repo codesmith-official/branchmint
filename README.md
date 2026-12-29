@@ -23,6 +23,8 @@
   <a href="#connect-an-ai-assistant">AI integration</a>
 </p>
 
+> **Unreleased Alpha.10 source candidate.** The default public marketplace stays Alpha.9. The new test-only Berry action qualification does not enable production upgrades.
+
 > **Alpha.9 prerelease (v0.1.0-alpha.9)** — [Install notes and verified release assets](https://github.com/codesmith-official/branchmint/releases/tag/v0.1.0-alpha.9). All four native platform builds, universal marketplace assembly, real Linux npm framework upgrades, explicit local HTTPS npm registry workflow and direct pnpm v9, Yarn Classic and Bun native upgrade proofs passed CI [#28](https://github.com/codesmith-official/branchmint/actions/runs/52449628997). Windows Claude Code installation and MCP connection passed in an isolated configuration. The release is unsigned; use a disposable test repository first. Actual office Linux/macOS Claude UI and real provider delivery remain separate checks.
 
 **Alpha.7 changes:** corrected Linux systemd WorkingDirectory syntax; the exact stopped legacy BranchMint service can be repaired with explicit Start or Enable, never by replacing a conflicting service. Mixed npm lockfiles now have local blocker details and a strictly independent public leaf draft workflow. Mixed-lock drafts are review-only and cannot be applied by BranchMint; fully public supported root npm upgrades retain the existing approval and validation path. See [mixed npm lockfiles](docs/SOURCE-ALPHA-GUIDE.md#mixed-or-unverified-npm-lockfiles).

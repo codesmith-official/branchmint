@@ -1,6 +1,6 @@
 # Verification
 
-> Historical verification ledger. Capability statements below record the tested release at each milestone. See the current README and user guide for the unreleased Alpha.9 candidate scope and public Alpha.8 default.
+> Historical verification ledger. Capability statements below record the tested release at each milestone. See the current README and user guide for the public Alpha.9 scope and explicitly marked unreleased work.
 
 Linux cloud environment: Node 24.24.0, npm 11.21.3, Git 2.56.1.
 - 7 deterministic tests passed: branch vs dirty main, working tree, partial lookup, stale/tampered approval, unsupported rows, CLI non-TTY refusal, MCP SDK stdio client.
