@@ -49,6 +49,26 @@ struct Journal {
     manifest: Pair,
     lock: Pair,
     sources: Vec<SourcePair>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dirty_modes: Option<[u32; 2]>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DirtyStage {
+    journal_id: String,
+    run_id: String,
+    before: [crate::approval::DirtyFileIdentity; 2],
+    after: [crate::approval::DirtyFileIdentity; 2],
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DirtyRecoveryStage {
+    journal_id: String,
+    run_id: String,
+    key: String,
+    from: crate::approval::DirtyFileIdentity,
+    to: crate::approval::DirtyFileIdentity,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -236,7 +256,12 @@ fn target_for(plan: &Plan, worktree: &Path, clean: bool) -> Result<Target> {
         || s.commit != plan.scope.commit
         || s.reference != plan.scope.reference
         || common_dir(&s.repo)? != common_dir(&plan.scope.repo)?
-        || clean && s.dirty
+        || clean && s.dirty && !plan.local_npm_allow_unrelated_dirty
+        || (plan.local_npm_allow_unrelated_dirty
+            && (!crate::approval::dirty_apply_supported()
+                || plan.local_npm.is_none()
+                || plan.local_npm_preview_only
+                || s.repo != plan.scope.repo))
     {
         return Err(
             "Target must be a clean exact selected branch worktree in the same repository".into(),
@@ -302,6 +327,17 @@ fn assert_target(plan: &Plan, j: &Journal) -> Result<()> {
     if target_for(plan, &j.target.repo, false)? != j.target {
         return Err("Recovery requires exact original worktree and commit".into());
     }
+    if plan.local_npm_allow_unrelated_dirty {
+        if !j.sources.is_empty() || j.repair_id.is_some() || j.dirty_modes != dirty_modes(plan)? {
+            return Err("Invalid dirty application journal scope".into());
+        }
+        crate::approval::check_dirty_target_index(&j.target.repo)?;
+        let modes = crate::approval::dirty_pair_identity(&j.target.repo)?.map(|i| i.mode);
+        if Some(modes) != j.dirty_modes {
+            return Err("Package file permissions changed; preserve recovery journal".into());
+        }
+        return Ok(());
+    }
     let bytes = repository::git(
         &j.target.repo,
         &["status", "--porcelain", "-z", "--untracked-files=all"],
@@ -362,6 +398,173 @@ fn known(j: &Journal, key: &str) -> Result<String> {
     }
     Ok(hash)
 }
+
+fn dirty_modes(plan: &Plan) -> Result<Option<[u32; 2]>> {
+    if plan.local_npm_allow_unrelated_dirty {
+        if !crate::approval::dirty_apply_supported()
+            || plan.local_npm.is_none()
+            || plan.local_npm_preview_only
+        {
+            return Err("Invalid dirty application mode".into());
+        }
+        let identity = plan
+            .local_npm_dirty_pair_identity
+            .as_ref()
+            .ok_or("Missing signed dirty pair identity")?;
+        Ok(Some([identity[0].mode, identity[1].mode]))
+    } else if plan.local_npm_dirty_pair_identity.is_some() {
+        Err("Unexpected dirty pair identity".into())
+    } else {
+        Ok(None)
+    }
+}
+fn dirty_index_hash(repo: &Path) -> Result<String> {
+    let raw = String::from_utf8(repository::git(
+        repo,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    )?)?;
+    let path = PathBuf::from(raw.trim());
+    if !path.is_absolute() {
+        return Err("Unsafe Git index identity".into());
+    }
+    Ok(scan::hash(&read_regular(&path)?))
+}
+
+fn dirty_key_index(key: &str) -> Result<usize> {
+    match key {
+        "pkg" => Ok(0),
+        "lock" => Ok(1),
+        _ => Err("Invalid dirty target key".into()),
+    }
+}
+fn dirty_recovery_kind(key: &str) -> Result<&'static str> {
+    match key {
+        "pkg" => Ok("dirty-recover-pkg"),
+        "lock" => Ok("dirty-recover-lock"),
+        _ => Err("Invalid dirty target key".into()),
+    }
+}
+fn load_dirty_stage(
+    store: &Store,
+    run: &PreparedRun,
+    plan: &Plan,
+    j: &Journal,
+    journal_id: &str,
+) -> Result<Option<DirtyStage>> {
+    let stage = store
+        .open_journal::<DirtyStage>(&run.artifact_token, "dirty-stage")?
+        .map(|(_, s)| s);
+    if let Some(s) = &stage {
+        let before = plan
+            .local_npm_dirty_pair_identity
+            .as_ref()
+            .ok_or("Missing signed dirty pair identity")?;
+        if !plan.local_npm_allow_unrelated_dirty
+            || s.journal_id != journal_id
+            || s.run_id != j.run_id
+            || &s.before != before
+            || Some(s.after.clone().map(|i| i.mode)) != j.dirty_modes
+        {
+            return Err("Signed dirty stage identity mismatch".into());
+        }
+    }
+    Ok(stage)
+}
+fn load_dirty_recovery_stage(
+    store: &Store,
+    run: &PreparedRun,
+    j: &Journal,
+    journal_id: &str,
+    key: &str,
+    stage: &DirtyStage,
+) -> Result<Option<DirtyRecoveryStage>> {
+    let row = store
+        .open_journal::<DirtyRecoveryStage>(&run.artifact_token, dirty_recovery_kind(key)?)?
+        .map(|(_, s)| s);
+    if let Some(r) = &row {
+        let n = dirty_key_index(key)?;
+        if r.journal_id != journal_id
+            || r.run_id != j.run_id
+            || r.key != key
+            || r.from != stage.after[n]
+            || r.to.mode != stage.before[n].mode
+        {
+            return Err("Signed dirty recovery stage identity mismatch".into());
+        }
+    }
+    Ok(row)
+}
+fn seal_dirty_stage(
+    store: &Store,
+    run: &PreparedRun,
+    plan: &Plan,
+    j: &Journal,
+    journal_id: &str,
+    after: [crate::approval::DirtyFileIdentity; 2],
+) -> Result<()> {
+    let row = DirtyStage {
+        journal_id: journal_id.into(),
+        run_id: j.run_id.clone(),
+        before: plan
+            .local_npm_dirty_pair_identity
+            .clone()
+            .ok_or("Missing signed dirty pair identity")?,
+        after,
+    };
+    if Some(row.after.clone().map(|i| i.mode)) != j.dirty_modes
+        || crate::approval::dirty_pair_identity(&j.target.repo)? != row.before
+        || row.after[0] == row.after[1]
+        || row.after.iter().any(|a| {
+            row.before
+                .iter()
+                .any(|b| a.device == b.device && a.inode == b.inode)
+        })
+    {
+        return Err("Dirty staged file identity or permission differs before sealing".into());
+    }
+    store.seal_journal(&run.artifact_token, "dirty-stage", &row)?;
+    if load_dirty_stage(store, run, plan, j, journal_id)? != Some(row) {
+        return Err("Dirty stage readback mismatch".into());
+    }
+    Ok(())
+}
+fn known_recovery(
+    store: &Store,
+    run: &PreparedRun,
+    plan: &Plan,
+    j: &Journal,
+    journal_id: &str,
+    key: &str,
+) -> Result<String> {
+    let hash = known(j, key)?;
+    if !plan.local_npm_allow_unrelated_dirty {
+        return Ok(hash);
+    }
+    let n = dirty_key_index(key)?;
+    let p = pair(j, key)?;
+    let actual = crate::approval::dirty_file_identity(&path_for(j, key))?;
+    let before = plan
+        .local_npm_dirty_pair_identity
+        .as_ref()
+        .ok_or("Missing signed dirty pair identity")?;
+    let stage = load_dirty_stage(store, run, plan, j, journal_id)?;
+    // Missing stage seal proves no replacement may have happened. Only exact
+    // signed original inode/bytes are recognized. No target overwrite.
+    if hash == p.before && actual == before[n] {
+        return Ok(hash);
+    }
+    let stage = stage.ok_or("Dirty stage seal absent; preserve unknown target")?;
+    if hash == p.after && actual == stage.after[n] {
+        return Ok(hash);
+    }
+    if hash == p.before
+        && load_dirty_recovery_stage(store, run, j, journal_id, key, &stage)?
+            .is_some_and(|r| r.to == actual)
+    {
+        return Ok(hash);
+    }
+    Err("Dirty recovery target has unknown file identity; preserve journal and inspect".into())
+}
 fn verify_journal(
     store: &Store,
     run: &PreparedRun,
@@ -382,6 +585,9 @@ fn verify_journal(
         || j.sources.len() > 5
         || j.sources.iter().map(|s| s.path.clone()).collect::<Vec<_>>() != source_paths
         || j.sources.iter().any(|s| !impact::source_path(&s.path))
+        || j.dirty_modes != dirty_modes(plan)?
+        || (plan.local_npm_allow_unrelated_dirty
+            && (j.target.repo != plan.scope.repo || j.repair_id.is_some() || !j.sources.is_empty()))
     {
         return Err("Invalid recovery journal binding".into());
     }
@@ -472,39 +678,108 @@ fn finish(
     }
     Ok(())
 }
-fn restore(store: &Store, run: &PreparedRun, plan: &Plan, j: &Journal) -> Result<()> {
+fn restore(
+    store: &Store,
+    run: &PreparedRun,
+    plan: &Plan,
+    j: &Journal,
+    journal_id: &str,
+) -> Result<()> {
     let keys = keys(j);
     assert_target(plan, j)?;
     for key in &keys {
-        known(j, key)?;
+        known_recovery(store, run, plan, j, journal_id, key)?;
     }
     for key in &keys {
         assert_target(plan, j)?;
         let p = pair(j, key)?;
-        let current = known(j, key)?;
+        let current = known_recovery(store, run, plan, j, journal_id, key)?;
         if current == p.before {
             continue;
         }
         let original = read_backup(store, run, j, key, false)?;
         let dest = path_for(j, key);
         let temporary = j.target.repo.join(tmpname(j, key, true));
+        let before_identity = if plan.local_npm_allow_unrelated_dirty {
+            Some(crate::approval::dirty_file_identity(&dest)?)
+        } else {
+            None
+        };
+        if plan.local_npm_allow_unrelated_dirty {
+            let stage = load_dirty_stage(store, run, plan, j, journal_id)?
+                .ok_or("Missing signed dirty stage")?;
+            if let Some(row) = load_dirty_recovery_stage(store, run, j, journal_id, key, &stage)?
+                && (crate::approval::dirty_file_identity(&temporary)? != row.to
+                    || scan::hash(&read_regular(&temporary)?) != p.before)
+            {
+                return Err("Signed recovery temporary identity changed; preserve journal".into());
+            }
+        }
         stage(&temporary, &original, &dest)?;
+        let staged_identity = if plan.local_npm_allow_unrelated_dirty {
+            Some(crate::approval::dirty_file_identity(&temporary)?)
+        } else {
+            None
+        };
+        if plan.local_npm_allow_unrelated_dirty {
+            let stage = load_dirty_stage(store, run, plan, j, journal_id)?
+                .ok_or("Missing signed dirty stage")?;
+            let row = DirtyRecoveryStage {
+                journal_id: journal_id.into(),
+                run_id: j.run_id.clone(),
+                key: key.clone(),
+                from: before_identity
+                    .clone()
+                    .ok_or("Missing recovery input identity")?,
+                to: staged_identity
+                    .clone()
+                    .ok_or("Missing recovery staged identity")?,
+            };
+            match load_dirty_recovery_stage(store, run, j, journal_id, key, &stage)? {
+                Some(old) if old != row => {
+                    return Err("Signed recovery stage changed; preserve journal".into());
+                }
+                Some(_) => {}
+                None => {
+                    store.seal_journal(&run.artifact_token, dirty_recovery_kind(key)?, &row)?;
+                }
+            }
+            if load_dirty_recovery_stage(store, run, j, journal_id, key, &stage)? != Some(row) {
+                return Err("Recovery stage readback mismatch".into());
+            }
+        }
         assert_target(plan, j)?;
         for k in &keys {
-            known(j, k)?;
+            known_recovery(store, run, plan, j, journal_id, k)?;
         }
-        if known(j, key)? != p.after {
+        if known_recovery(store, run, plan, j, journal_id, key)? != p.after {
             return Err("Recovery target changed concurrently".into());
         }
+        if let Some(expected) = before_identity {
+            let staged = staged_identity
+                .as_ref()
+                .ok_or("Missing recovery staged identity")?;
+            if crate::approval::dirty_file_identity(&dest)? != expected
+                || crate::approval::dirty_file_identity(&temporary)? != *staged
+                || staged.mode != expected.mode
+            {
+                return Err("Recovery target file identity changed; preserve journal".into());
+            }
+        }
         replace(&temporary, &dest)?;
-        if known(j, key)? != p.before {
+        if let Some(staged) = staged_identity
+            && crate::approval::dirty_file_identity(&dest)? != staged
+        {
+            return Err("Recovery target identity changed".into());
+        }
+        if known_recovery(store, run, plan, j, journal_id, key)? != p.before {
             return Err("Recovery readback failed".into());
         }
     }
     assert_target(plan, j)?;
     for key in &keys {
         let p = pair(j, key)?;
-        if known(j, key)? != p.before {
+        if known_recovery(store, run, plan, j, journal_id, key)? != p.before {
             return Err("Recovery incomplete".into());
         }
         for recover in [false, true] {
@@ -515,6 +790,24 @@ fn restore(store: &Store, run: &PreparedRun, plan: &Plan, j: &Journal) -> Result
                     return Err(
                         "Unrecognized recovery temporary file; preserved for inspection".into(),
                     );
+                }
+                if plan.local_npm_allow_unrelated_dirty
+                    && let Some(stage) = load_dirty_stage(store, run, plan, j, journal_id)?
+                {
+                    let id = crate::approval::dirty_file_identity(&name)?;
+                    let n = dirty_key_index(key)?;
+                    if recover {
+                        if let Some(row) =
+                            load_dirty_recovery_stage(store, run, j, journal_id, key, &stage)?
+                            && id != row.to
+                        {
+                            return Err(
+                                "Unknown recovery temporary identity; preserve journal".into()
+                            );
+                        }
+                    } else if id != stage.after[n] {
+                        return Err("Unknown dirty staged identity; preserve journal".into());
+                    }
                 }
                 fs::remove_file(name)?;
             }
@@ -579,6 +872,12 @@ impl Transaction<'_> {
             run_id,
             repair_id,
         } = *self;
+        if plan.local_npm_preview_only {
+            return Err(
+                "Committed npm preview can never be applied or recovered; create a new clean plan"
+                    .into(),
+            );
+        }
         let _project = plan
             .project
             .as_ref()
@@ -595,12 +894,28 @@ impl Transaction<'_> {
         if plan.local_npm.is_some() && dunce::canonicalize(worktree)? != plan.scope.repo {
             return Err("Local npm update requires the exact original reviewed worktree".into());
         }
+        crate::approval::require_local_plan_after_preview(store, plan)?;
         let target = target_for(plan, worktree, true)?;
         let _worktree = lock_worktree(store, &target.repo)?;
         if target_for(plan, worktree, true)? != target {
             return Err("Selected worktree changed while acquiring write lease".into());
         }
         ensure_worktree_clear(store, &target.repo)?;
+        let dirty = plan.local_npm_allow_unrelated_dirty;
+        let mut expected_identity = if dirty {
+            if repair_id.is_some() || inputs.len() != 2 {
+                return Err("Dirty application permits exact package pair only".into());
+            }
+            crate::approval::check_local_before_prepare(plan)?;
+            Some(crate::approval::dirty_pair_identity(&target.repo)?)
+        } else {
+            None
+        };
+        let index_hash = if dirty {
+            Some(dirty_index_hash(&target.repo)?)
+        } else {
+            None
+        };
         if inputs.len() < 2
             || inputs.len() > 7
             || inputs[0].path != "package.json"
@@ -649,6 +964,7 @@ impl Transaction<'_> {
             manifest: digests(0),
             lock: digests(1),
             sources,
+            dirty_modes: dirty_modes(plan)?,
         };
         store.journal_dir(&run.artifact_token, true)?;
         store.write_journal_file(&run.artifact_token, "lease", b"")?;
@@ -664,6 +980,7 @@ impl Transaction<'_> {
             return Err("Recovery journal readback mismatch".into());
         }
         let operation = (|| -> Result<()> {
+            let mut staged_identities = Vec::new();
             for (key, b) in keys.iter().zip(&bytes) {
                 let dest = path_for(&j, key);
                 stage(
@@ -671,9 +988,30 @@ impl Transaction<'_> {
                     &b.after,
                     &dest,
                 )?;
+                if dirty {
+                    staged_identities.push(crate::approval::dirty_file_identity(
+                        &j.target.repo.join(tmpname(&j, key, false)),
+                    )?);
+                }
+            }
+            if dirty {
+                let identities: [crate::approval::DirtyFileIdentity; 2] = staged_identities
+                    .clone()
+                    .try_into()
+                    .map_err(|_| "Missing staged package identities")?;
+                seal_dirty_stage(store, run, plan, &j, &id, identities)?;
             }
             for (index, key) in keys.iter().enumerate() {
                 assert_target(plan, &j)?;
+                if dirty {
+                    crate::approval::check_dirty_config(plan)?;
+                    if expected_identity.as_ref()
+                        != Some(&crate::approval::dirty_pair_identity(&j.target.repo)?)
+                        || index_hash.as_ref() != Some(&dirty_index_hash(&j.target.repo)?)
+                    {
+                        return Err("Package identity or Git index changed before replacement; preserve unrelated files".into());
+                    }
+                }
                 for (i, k) in keys.iter().enumerate() {
                     let p = pair(&j, k)?;
                     let expected = if i < index { &p.after } else { &p.before };
@@ -685,9 +1023,41 @@ impl Transaction<'_> {
                 if scan::hash(&read_regular(&staged)?) != pair(&j, key)?.after {
                     return Err("Prepared temporary file modified".into());
                 }
+                if dirty {
+                    let expected = expected_identity
+                        .as_ref()
+                        .ok_or("Missing signed dirty identities")?;
+                    if crate::approval::dirty_file_identity(&path_for(&j, key))? != expected[index]
+                        || crate::approval::dirty_file_identity(&staged)?
+                            != staged_identities[index]
+                        || staged_identities[index].mode != expected[index].mode
+                    {
+                        return Err(
+                            "Package or temporary file identity changed before replacement".into(),
+                        );
+                    }
+                }
                 replace(&staged, &path_for(&j, key))?;
+                if dirty {
+                    if crate::approval::dirty_file_identity(&path_for(&j, key))?
+                        != staged_identities[index]
+                    {
+                        return Err("Package replacement identity mismatch".into());
+                    }
+                    expected_identity
+                        .as_mut()
+                        .ok_or("Missing dirty identities")?[index] =
+                        staged_identities[index].clone();
+                }
             }
             assert_target(plan, &j)?;
+            if dirty
+                && (expected_identity.as_ref()
+                    != Some(&crate::approval::dirty_pair_identity(&j.target.repo)?)
+                    || index_hash.as_ref() != Some(&dirty_index_hash(&j.target.repo)?))
+            {
+                return Err("Package or Git index changed during application".into());
+            }
             for key in &keys {
                 if known(&j, key)? != pair(&j, key)?.after {
                     return Err("Apply readback mismatch".into());
@@ -696,7 +1066,7 @@ impl Transaction<'_> {
             Ok(())
         })();
         if let Err(error) = operation {
-            if restore(store, run, plan, &j)
+            if restore(store, run, plan, &j, &id)
                 .and_then(|_| finish(store, run, &id, run_id, "rolled_back"))
                 .is_err()
             {
@@ -715,6 +1085,12 @@ impl Transaction<'_> {
             run_id,
             repair_id,
         } = *self;
+        if plan.local_npm_preview_only {
+            return Err(
+                "Committed npm preview can never be applied or recovered; create a new clean plan"
+                    .into(),
+            );
+        }
         let _project = plan
             .project
             .as_ref()
@@ -729,7 +1105,7 @@ impl Transaction<'_> {
         if dunce::canonicalize(worktree)? != j.target.repo {
             return Err("Recovery requires exact original worktree".into());
         }
-        restore(store, run, plan, &j)?;
+        restore(store, run, plan, &j, &id)?;
         finish(store, run, &id, run_id, "rolled_back")?;
         Ok(result(&j, "recovered_local"))
     }
@@ -742,7 +1118,16 @@ pub fn apply(
     confirmation: &str,
 ) -> Result<Applied> {
     let (plan, run) = resolution::verified_run(store, plan_id, run_id)?;
-    let prefix = if run.validation.state == "passed" {
+    if plan.local_npm_preview_only {
+        return Err(
+            "Committed npm preview can never be applied or recovered; create a new clean plan"
+                .into(),
+        );
+    }
+
+    let prefix = if plan.local_npm_allow_unrelated_dirty {
+        "APPLY COMMITTED NPM "
+    } else if run.validation.state == "passed" {
         "APPLY "
     } else {
         "APPLY UNVERIFIED "
@@ -813,6 +1198,12 @@ pub(crate) fn local_npm_status(
         return Err("Local npm run identity mismatch".into());
     }
     resolution::verified_prepared_files(store, &run.plan_id, run_id)?;
+    if plan.local_npm_preview_only {
+        if journal_exists || run.status != "preview_prepared" || run.validation.state != "passed" {
+            return Err("Committed preview has inconsistent transaction evidence".into());
+        }
+        return Ok(("preview_prepared", false));
+    }
     if !journal_exists {
         ensure_worktree_clear(store, &worktree)?;
         if run.status != "prepared" || run.validation.state != "passed" {
@@ -837,7 +1228,7 @@ pub(crate) fn local_npm_status(
     }
     assert_target(plan, &j)?;
     for key in keys(&j) {
-        known(&j, &key)?;
+        known_recovery(store, run, plan, &j, &id, &key)?;
     }
     Ok(("recovery_required", true))
 }
@@ -849,7 +1240,19 @@ pub fn recover(
     confirmation: &str,
 ) -> Result<Applied> {
     let (plan, run) = resolution::verified_run(store, plan_id, run_id)?;
-    if confirmation != format!("RECOVER {}", &run_id[..12]) {
+    if plan.local_npm_preview_only {
+        return Err(
+            "Committed npm preview can never be applied or recovered; create a new clean plan"
+                .into(),
+        );
+    }
+
+    let recover_prefix = if plan.local_npm_allow_unrelated_dirty {
+        "RECOVER COMMITTED NPM "
+    } else {
+        "RECOVER "
+    };
+    if confirmation != format!("{recover_prefix}{}", &run_id[..12]) {
         return Err("Recovery confirmation mismatch".into());
     }
     Transaction {
@@ -1087,6 +1490,262 @@ mod tests {
             after_l,
         }
     }
+    #[test]
+    fn committed_preview_can_never_enter_apply_or_recovery() {
+        let mut f = fixture();
+        f.plan.local_npm_preview_only = true;
+        assert!(!repository::scope(&f.repo, "main").unwrap().dirty);
+        let transaction = Transaction {
+            store: &f.store,
+            plan: &f.plan,
+            run: &f.run,
+            run_id: &f.run_id,
+            repair_id: None,
+        };
+        assert!(
+            transaction
+                .apply(&f.repo, vec![])
+                .unwrap_err()
+                .to_string()
+                .contains("can never be applied")
+        );
+        assert!(
+            transaction
+                .recover(&f.repo, &[])
+                .unwrap_err()
+                .to_string()
+                .contains("can never be applied")
+        );
+        assert_eq!(fs::read(f.repo.join("package.json")).unwrap(), f.before_m);
+        assert_eq!(
+            fs::read(f.repo.join("package-lock.json")).unwrap(),
+            f.before_l
+        );
+        assert!(!f.store.journal_exists(&f.run.artifact_token).unwrap());
+    }
+
+    #[test]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn dirty_committed_signed_recovery_preserves_index_and_unrelated_bytes() {
+        let (_t, repo, store) = crate::approval::committed_preview_tests::fixture();
+        let source = repo.join("test.js");
+        fs::write(&source, b"staged unrelated\n").unwrap();
+        git(&repo, &["add", "test.js"]);
+        fs::write(&source, b"unstaged unrelated\n").unwrap();
+        let sentinel = repo.join("untracked.txt");
+        fs::write(&sentinel, b"untracked\n").unwrap();
+        let latest = crate::project::local_npm_committed_scan(&store, "fixture", "main").unwrap();
+        let r = &latest.stored.report;
+        let profile = crate::local_npm_config::Profile {
+            default_registry: "https://registry.npmjs.org/".into(),
+            scoped_registries: Default::default(),
+            credential_registries: vec![],
+            credential_environment: vec![],
+            fingerprint: "fixture".into(),
+            runtime_node: "fixture".into(),
+            runtime_cli: "fixture".into(),
+            runtime_fingerprint: "fixture".into(),
+            additional_ca: None,
+        };
+        let plan = approval::Plan {
+            created_at_ms: approval::now_ms().unwrap(),
+            scan_id: latest.scan_id.clone(),
+            scope: r.scope.clone(),
+            source_digests: r.source_digests.clone(),
+            registry: r.registry.clone(),
+            allowed_scopes: r.allowed_scopes.clone(),
+            project: r.project.clone(),
+            changes: vec![approval::Change {
+                id: "dependencies:is-number".into(),
+                category: "dependencies".into(),
+                name: "is-number".into(),
+                from: "6.0.0".into(),
+                declared: "6.0.0".into(),
+                target: "7.0.0".into(),
+                update_type: "major".into(),
+            }],
+            local_npm: Some(profile.clone()),
+            local_npm_preview_only: false,
+            local_npm_allow_unrelated_dirty: true,
+            local_npm_dirty_pair_identity: Some(
+                crate::approval::dirty_pair_identity(&repo).unwrap(),
+            ),
+        };
+        let plan_id = store.put(crate::state::PLANS, &plan).unwrap();
+        let (m, l) = approval::local_source(&plan).unwrap();
+        let mut nm: Value = serde_json::from_slice(&m).unwrap();
+        let mut nl: Value = serde_json::from_slice(&l).unwrap();
+        nm["dependencies"]["is-number"] = json!("7.0.0");
+        nl["packages"][""]["dependencies"]["is-number"] = json!("7.0.0");
+        nl["packages"]["node_modules/is-number"]["version"] = json!("7.0.0");
+        nl["packages"]["node_modules/is-number"]["resolved"] =
+            json!("https://registry.npmjs.org/is-number/-/is-number-7.0.0.tgz");
+        let nm = serde_json::to_vec_pretty(&nm).unwrap();
+        let nl = serde_json::to_vec_pretty(&nl).unwrap();
+        let delta = crate::local_npm_verify::verify_pair(
+            &m,
+            &l,
+            &nm,
+            &nl,
+            &plan.changes,
+            &profile.origins().unwrap(),
+        )
+        .unwrap();
+        let now = approval::now_ms().unwrap();
+        let receipt = approval::Receipt {
+            plan_id: plan_id.clone(),
+            branch: "main".into(),
+            commit: plan.scope.commit.clone(),
+            issued_at_ms: now,
+            expires_at_ms: now + 30 * 60 * 1000,
+            nonce: "1".repeat(32),
+        };
+        let receipt_id = store.put(crate::state::RECEIPTS, &receipt).unwrap();
+        store.consume_receipt(&receipt_id).unwrap();
+        let (token, _) = store.create_run_directory().unwrap();
+        store
+            .write_run_artifact(&token, "package.json", &nm)
+            .unwrap();
+        store
+            .write_run_artifact(&token, "package-lock.json", &nl)
+            .unwrap();
+        let passed = Suite {
+            state: "passed".into(),
+            checks: vec![
+                resolution::Check {
+                    name: "synthetic frozen".into(),
+                    status: "passed".into(),
+                    exit_code: Some(0),
+                },
+                resolution::Check {
+                    name: "synthetic app".into(),
+                    status: "passed".into(),
+                    exit_code: Some(0),
+                },
+            ],
+        };
+        let run = PreparedRun {
+            plan_id: plan_id.clone(),
+            receipt_id,
+            started_at_ms: now,
+            artifact_token: token.clone(),
+            status: "prepared".into(),
+            validation: Validation {
+                state: "passed".into(),
+                baseline: passed.clone(),
+                updated: passed,
+            },
+            artifacts: Some(Digests {
+                manifest: scan::hash(&nm),
+                lock: Some(scan::hash(&nl)),
+            }),
+            lock_delta: delta,
+            note: None,
+            source_edits: 0,
+            impact: vec![],
+        };
+        let run_id = store.put(RUNS, &run).unwrap();
+        let j = Journal {
+            run_id: run_id.clone(),
+            plan_id: plan_id.clone(),
+            repair_id: None,
+            target: target_for(&plan, &repo, true).unwrap(),
+            nonce: nonce().unwrap(),
+            manifest: Pair {
+                before: scan::hash(&m),
+                after: scan::hash(&nm),
+            },
+            lock: Pair {
+                before: scan::hash(&l),
+                after: scan::hash(&nl),
+            },
+            sources: vec![],
+            dirty_modes: dirty_modes(&plan).unwrap(),
+        };
+        store.journal_dir(&token, true).unwrap();
+        store.write_journal_file(&token, "lease", b"").unwrap();
+        for (name, b) in [
+            ("manifest.before", &m),
+            ("manifest.after", &nm),
+            ("lock.before", &l),
+            ("lock.after", &nl),
+        ] {
+            store.write_journal_file(&token, name, b).unwrap();
+        }
+        let journal_id = store.seal_journal(&token, "journal", &j).unwrap();
+        let tmp = repo.join(tmpname(&j, "pkg", false));
+        let lock_tmp = repo.join(tmpname(&j, "lock", false));
+        stage(&tmp, &nm, &repo.join("package.json")).unwrap();
+        stage(&lock_tmp, &nl, &repo.join("package-lock.json")).unwrap();
+        seal_dirty_stage(
+            &store,
+            &run,
+            &plan,
+            &j,
+            &journal_id,
+            [
+                crate::approval::dirty_file_identity(&tmp).unwrap(),
+                crate::approval::dirty_file_identity(&lock_tmp).unwrap(),
+            ],
+        )
+        .unwrap();
+        replace(&tmp, &repo.join("package.json")).unwrap();
+        // Config drift must not prevent exact signed journal recovery.
+        fs::write(repo.join(".npmrc"), b"# unrelated after interruption\n").unwrap();
+        assert_eq!(
+            local_npm_status(&store, &plan, &run, &run_id).unwrap(),
+            ("recovery_required", true)
+        );
+        assert!(
+            recover(
+                &store,
+                &plan_id,
+                &run_id,
+                &repo,
+                &format!("RECOVER {}", &run_id[..12])
+            )
+            .is_err()
+        );
+        let phrase = format!("RECOVER COMMITTED NPM {}", &run_id[..12]);
+        let lease = lock_worktree(&store, &repo).unwrap();
+        assert!(recover(&store, &plan_id, &run_id, &repo, &phrase).is_err());
+        drop(lease);
+        let saved = repo.join("synthetic-original-inode");
+        fs::rename(repo.join("package.json"), &saved).unwrap();
+        fs::write(repo.join("package.json"), &nm).unwrap();
+        assert!(recover(&store, &plan_id, &run_id, &repo, &phrase).is_err());
+        fs::remove_file(repo.join("package.json")).unwrap();
+        fs::rename(saved, repo.join("package.json")).unwrap();
+
+        fs::write(repo.join("package.json"), b"unrelated target tamper").unwrap();
+        assert!(recover(&store, &plan_id, &run_id, &repo, &phrase).is_err());
+        assert_eq!(
+            fs::read(repo.join("package.json")).unwrap(),
+            b"unrelated target tamper"
+        );
+        fs::write(repo.join("package.json"), &nm).unwrap();
+        git(&repo, &["add", "package.json"]);
+        assert!(recover(&store, &plan_id, &run_id, &repo, &phrase).is_err());
+        git(&repo, &["reset", "HEAD", "--", "package.json"]);
+        let idx = dirty_index_hash(&repo).unwrap();
+        let staged = repository::git(&repo, &["show", ":test.js"]).unwrap();
+        let repaired = recover(&store, &plan_id, &run_id, &repo, &phrase).unwrap();
+        assert_eq!(repaired.status, "recovered_local");
+        assert_eq!(fs::read(repo.join("package.json")).unwrap(), m);
+        assert_eq!(fs::read(repo.join("package-lock.json")).unwrap(), l);
+        assert_eq!(fs::read(&source).unwrap(), b"unstaged unrelated\n");
+        assert_eq!(
+            repository::git(&repo, &["show", ":test.js"]).unwrap(),
+            staged
+        );
+        assert_eq!(fs::read(&sentinel).unwrap(), b"untracked\n");
+        assert_eq!(dirty_index_hash(&repo).unwrap(), idx);
+        assert_eq!(
+            fs::read(repo.join(".npmrc")).unwrap(),
+            b"# unrelated after interruption\n"
+        );
+        assert!(recover(&store, &plan_id, &run_id, &repo, &phrase).is_err());
+    }
     fn interrupted(f: &Fixture) -> Journal {
         let target = target_for(&f.plan, &f.repo, true).unwrap();
         let j = Journal {
@@ -1094,6 +1753,7 @@ mod tests {
             plan_id: f.plan_id.clone(),
             repair_id: None,
             sources: vec![],
+            dirty_modes: None,
             target,
             nonce: nonce().unwrap(),
             manifest: Pair {
@@ -1436,6 +2096,7 @@ mod tests {
                 before: scan::hash(&f.before_l),
                 after: scan::hash(&f.after_l),
             },
+            dirty_modes: None,
             sources: vec![SourcePair {
                 path: candidate.edits[0].path.clone(),
                 pair: Pair {

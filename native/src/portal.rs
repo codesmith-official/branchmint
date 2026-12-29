@@ -128,7 +128,15 @@ enum Action {
         run_id: String,
         confirmation: String,
     },
+    LocalNpmCommittedScan {
+        project_id: String,
+        branch: String,
+    },
     LocalNpmPlan {
+        #[serde(default)]
+        preview_only: bool,
+        #[serde(default)]
+        allow_unrelated_dirty: bool,
         project_id: String,
         branch: String,
         scan_id: String,
@@ -358,8 +366,13 @@ fn report_view(store: &Store, latest: project::LatestReport) -> Result<Value> {
         &latest.stored.report,
         !latest.stale && !latest.working_tree_dirty && latest.complete,
     );
+    let availability = approval::local_availability(
+        store,
+        &latest.stored,
+        !latest.stale && !latest.working_tree_dirty,
+    );
     Ok(
-        json!({"scanId":latest.scan_id,"stored":latest.stored,"stale":latest.stale,"workingTreeDirty":latest.working_tree_dirty,"complete":latest.complete,"ignored":ignored,"upgradeReadiness":crate::upgrade::readiness(),"upgradeScope":upgrade_scope}),
+        json!({"localNpmAvailability":availability,"scanId":latest.scan_id,"stored":latest.stored,"stale":latest.stale,"workingTreeDirty":latest.working_tree_dirty,"complete":latest.complete,"ignored":ignored,"upgradeReadiness":crate::upgrade::readiness(),"upgradeScope":upgrade_scope}),
     )
 }
 fn perform(store: &Store, request: Action) -> Result<Value> {
@@ -650,8 +663,9 @@ fn perform(store: &Store, request: Action) -> Result<Value> {
                     },
                 )?;
                 // This report has its own signed artifact but never replaces committed approval cache.
+                let availability=approval::local_availability(store,&stored,false);
                 return Ok(
-                    json!({"scanId":id,"stored":stored,"stale":false,"workingTreeDirty":true,"complete":complete,"ignored":[]}),
+                    json!({"localNpmAvailability":availability,"scanId":id,"stored":stored,"stale":false,"workingTreeDirty":true,"complete":complete,"ignored":[]}),
                 );
             }
             let (scan_id, _) = project::scan_project(store, &project_id, Some(&branch))?;
@@ -725,7 +739,7 @@ fn perform(store: &Store, request: Action) -> Result<Value> {
             &confirmation
         )?)),
         Action::LocalNpmVersionsReview{project_id,branch,scan_id,row_ids,confirmation}=>{
-            Ok(json!(crate::local_npm_lookup::review(store,&project_id,&branch,&scan_id,&row_ids,&confirmation).map_err(|_|"Local npm version review refused; check exact clean project and supported registry configuration")?))
+            Ok(json!(crate::local_npm_lookup::review(store,&project_id,&branch,&scan_id,&row_ids,&confirmation).map_err(|_|"Local npm version review refused; check exact current committed source, selected branch and supported registry configuration")?))
         },
         Action::LocalNpmVersions{project_id,branch,lookup_id,confirmation}=>{
             Ok(json!(crate::local_npm_lookup::check(store,&project_id,&branch,&lookup_id,&confirmation).map_err(|_|"Local npm version lookup refused or unavailable. Do not repeat a consumed request; review a fresh local lookup.")?))
@@ -743,7 +757,7 @@ fn perform(store: &Store, request: Action) -> Result<Value> {
             let (status, recovery_available) =
                 transaction::local_npm_status(store, &plan, &run, &run_id)?;
             Ok(
-                json!({"status":status,"runId":run_id,"planId":run.plan_id,"recoveryAvailable":recovery_available}),
+                json!({"status":status,"runId":run_id,"planId":run.plan_id,"recoveryAvailable":recovery_available,"canApply":approval::local_can_apply(store,&plan,status),"allowUnrelatedDirty":plan.local_npm_allow_unrelated_dirty,"previewOnly":plan.local_npm_preview_only}),
             )
         }
         Action::LocalNpmRecover {
@@ -766,18 +780,25 @@ fn perform(store: &Store, request: Action) -> Result<Value> {
             )?;
             Ok(serde_json::to_value(result)?)
         }
+        Action::LocalNpmCommittedScan{project_id,branch}=>{
+            let latest=project::local_npm_committed_scan(store,&project_id,&branch).map_err(|e|crate::local_npm_config::safe_error(e.as_ref()))?;
+            report_view(store,latest)
+        },
         Action::LocalNpmPlan {
+            preview_only,
+            allow_unrelated_dirty,
             project_id,
             branch,
             scan_id,
             selections,
             confirmation,
         } => {
-            if confirmation != "REVIEW LOCAL NPM" {
+            if preview_only&&allow_unrelated_dirty{return Err("Conflicting local npm lanes".into())}
+            if confirmation != if allow_unrelated_dirty{"REVIEW COMMITTED NPM DIRTY APPLY"}else if preview_only {"REVIEW COMMITTED NPM PREVIEW"} else {"REVIEW LOCAL NPM"} {
                 return Err("Explicit local npm configuration review required".into());
             }
             let (id, plan) =
-                approval::create_local_plan(store, &project_id, &branch, &scan_id, &selections)
+                approval::create_local_plan(store, &project_id, &branch, &scan_id, &selections,preview_only,allow_unrelated_dirty)
                     .map_err(|e| crate::local_npm_config::safe_error(e.as_ref()))?;
             Ok(json!({"planId":id,"plan":plan}))
         }
@@ -805,10 +826,10 @@ fn perform(store: &Store, request: Action) -> Result<Value> {
             receipt_id,
             confirmation,
         } => {
-            project_plan(store, &project_id, &plan_id)?;
+            let plan=project_plan(store, &project_id, &plan_id)?;
             let (id, run) =
                 resolution::prepare(store, &plan_id, &receipt_id, true, Some(&confirmation))?;
-            if run.status != "prepared" {
+            if !plan.local_npm_preview_only && run.status != "prepared" {
                 let _queued = outbox::record_failure(store, &id);
             }
             Ok(json!({"runId":id,"run":run}))

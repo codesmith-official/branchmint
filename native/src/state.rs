@@ -558,7 +558,10 @@ impl Store {
         kind: &str,
         body: &T,
     ) -> Result<String> {
-        if !matches!(kind, "journal" | "outcome") {
+        if !matches!(
+            kind,
+            "journal" | "outcome" | "dirty-stage" | "dirty-recover-pkg" | "dirty-recover-lock"
+        ) {
             return Err("Invalid journal record type".into());
         }
         let dir = self.journal_dir(token, false)?;
@@ -587,7 +590,10 @@ impl Store {
         token: &str,
         kind: &str,
     ) -> Result<Option<(String, T)>> {
-        if !matches!(kind, "journal" | "outcome") {
+        if !matches!(
+            kind,
+            "journal" | "outcome" | "dirty-stage" | "dirty-recover-pkg" | "dirty-recover-lock"
+        ) {
             return Err("Invalid journal record type".into());
         }
         let path = self.journal_dir(token, false)?.join(format!("{kind}.json"));
@@ -623,6 +629,7 @@ impl Store {
                 | "connection-tests"
                 | "policies"
                 | "reports"
+                | "local-npm-preview-reports"
                 | "history"
                 | "checkpoints"
                 | "upgrade-transactions"

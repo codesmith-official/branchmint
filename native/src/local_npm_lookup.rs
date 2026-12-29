@@ -12,6 +12,30 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 const REVIEW_PHRASE: &str = "REVIEW LOCAL NPM VERSIONS";
+const DIRTY_REVIEW_PHRASE: &str = "REVIEW COMMITTED NPM DIRTY VERSIONS";
+const CLEAN_CHECK_PREFIX: &str = "CHECK LOCAL NPM VERSIONS";
+const DIRTY_CHECK_PREFIX: &str = "CHECK COMMITTED NPM DIRTY VERSIONS";
+fn omit_false(v: &bool) -> bool {
+    !*v
+}
+fn check_phrase(dirty: bool, prefix: &str) -> String {
+    format!(
+        "{} {prefix}",
+        if dirty {
+            DIRTY_CHECK_PREFIX
+        } else {
+            CLEAN_CHECK_PREFIX
+        }
+    )
+}
+fn review_mode(confirmation: &str) -> Result<bool> {
+    match confirmation {
+        REVIEW_PHRASE => Ok(false),
+        DIRTY_REVIEW_PHRASE => Ok(true),
+        _ => Err("Local version lookup review confirmation missing".into()),
+    }
+}
+
 const TTL_MS: u64 = 15 * 60 * 1000;
 const MAX_ROWS: usize = 20;
 const MAX_VERSIONS: usize = 20;
@@ -42,12 +66,16 @@ pub struct Review {
     pub profile: Profile,
     pub rows: Vec<LookupRow>,
     pub confirmation: String,
+    #[serde(skip_serializing_if = "omit_false")]
+    pub committed_dirty_lookup: bool,
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LookupResult {
     pub lookup_id: String,
     pub rows: Vec<LookupResultRow>,
+    #[serde(skip_serializing_if = "omit_false")]
+    pub committed_dirty_lookup: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -60,6 +88,8 @@ struct Intent {
     rows: Vec<LookupRow>,
     created_at_ms: u64,
     nonce: String,
+    #[serde(default, skip_serializing_if = "omit_false")]
+    committed_dirty_lookup: bool,
 }
 
 /// Bounded npm view JSON output; no raw subprocess data reaches the UI.
@@ -127,16 +157,63 @@ pub fn parse_versions(
     Ok((versions, recommended))
 }
 
-fn latest(store: &Store, project_id: &str, branch: &str, scan_id: &str) -> Result<StoredScan> {
-    let latest =
-        project::latest_report(store, project_id, Some(branch))?.ok_or("Latest report required")?;
-    let r = &latest.stored.report;
-    if latest.scan_id != scan_id
-        || latest.stale
-        || latest.working_tree_dirty
-        || r.scope.branch != branch
+fn latest(
+    store: &Store,
+    project_id: &str,
+    branch: &str,
+    scan_id: &str,
+    committed_dirty_lookup: bool,
+) -> Result<StoredScan> {
+    // Explicit committed-dirty reports live outside the ordinary report cache.
+    // The signed marker and selected registered binding are mandatory. Never
+    // infer this mode merely from dirty Git state or accept a normal scan.
+    let stored = if committed_dirty_lookup {
+        let s: StoredScan = store.get(state::SCANS, scan_id)?;
+        let (binding, p, selected) = project::select(store, project_id, Some(branch))?;
+        if !s.local_npm_preview_scan
+            || !s.report.scope.dirty
+            || s.report.project.as_ref() != Some(&binding)
+            || s.report.scope.repo != p.repo
+            || s.report.scope.branch != selected
+            || !approval::local_availability(store, &s, false).can_prepare_dirty_apply
+        {
+            return Err(
+                "Fresh explicit committed npm dirty report required for version lookup".into(),
+            );
+        }
+        project::verify_binding(
+            store,
+            s.report.project.as_ref(),
+            &s.report.scope.repo,
+            branch,
+            &s.report.registry,
+            &s.report.allowed_scopes,
+        )?;
+        // The same helper enforces checked-out HEAD/ref, tracked canonical pair,
+        // conflicting lockfiles and staged/working package/config changes.
+        approval::preview_scope(&s.report.scope)?;
+        s
+    } else {
+        let latest = project::latest_report(store, project_id, Some(branch))?
+            .ok_or("Latest report required")?;
+        if latest.scan_id != scan_id
+            || latest.stale
+            || latest.working_tree_dirty
+            || latest.stored.report.scope.dirty
+            || latest.stored.local_npm_preview_scan
+            || repository::scope(&latest.stored.report.scope.repo, branch)?
+                != latest.stored.report.scope
+            || project::local_preview_requires_new_scan(store, &latest.stored)?
+        {
+            return Err(
+                "Fresh clean registered root npm report required for local version lookup".into(),
+            );
+        }
+        latest.stored
+    };
+    let r = &stored.report;
+    if r.scope.branch != branch
         || r.scope.checked_out.as_deref() != Some(branch)
-        || r.scope.dirty
         || r.project.as_ref().is_none_or(|p| p.id != project_id)
         || r.mode != "committed"
         || r.ecosystem != "npm"
@@ -145,13 +222,12 @@ fn latest(store: &Store, project_id: &str, branch: &str, scan_id: &str) -> Resul
         || !r.coverage_warnings.is_empty()
         || r.rows.len() > 1000
         || r.rows.iter().map(|r| &r.id).collect::<BTreeSet<_>>().len() != r.rows.len()
-        || repository::scope(&r.scope.repo, branch)? != r.scope
     {
         return Err(
-            "Fresh clean registered root npm report required for local version lookup".into(),
+            "Fresh exact registered root npm report required for local version lookup".into(),
         );
     }
-    Ok(latest.stored)
+    Ok(stored)
 }
 fn selected(stored: &StoredScan, row_ids: &[String]) -> Result<Vec<LookupRow>> {
     if row_ids.is_empty() || row_ids.len() > MAX_ROWS {
@@ -200,22 +276,27 @@ fn selected(stored: &StoredScan, row_ids: &[String]) -> Result<Vec<LookupRow>> {
 }
 fn source(stored: &StoredScan, profile: &Profile, rows: &[LookupRow]) -> Result<Vec<u8>> {
     let r = &stored.report;
-    for file in [
-        "npm-shrinkwrap.json",
-        "pnpm-lock.yaml",
-        "yarn.lock",
-        "bun.lock",
-        "bun.lockb",
-        "pnpm-workspace.yaml",
-    ] {
-        if repository::snapshot_has(&r.scope, file, false)? {
-            return Err("Competing or workspace lockfiles are unsupported".into());
+    let (m, l) = if stored.local_npm_preview_scan {
+        approval::preview_scope(&r.scope)?
+    } else {
+        for file in [
+            "npm-shrinkwrap.json",
+            "pnpm-lock.yaml",
+            "yarn.lock",
+            "bun.lock",
+            "bun.lockb",
+            "pnpm-workspace.yaml",
+        ] {
+            if repository::snapshot_has(&r.scope, file, false)? {
+                return Err("Competing or workspace lockfiles are unsupported".into());
+            }
         }
-    }
-    let m = repository::snapshot_file(&r.scope, "package.json", false)?
-        .ok_or("Missing committed manifest")?;
-    let l = repository::snapshot_file(&r.scope, "package-lock.json", false)?
-        .ok_or("Missing committed npm lock")?;
+        let m = repository::snapshot_file(&r.scope, "package.json", false)?
+            .ok_or("Missing committed manifest")?;
+        let l = repository::snapshot_file(&r.scope, "package-lock.json", false)?
+            .ok_or("Missing committed npm lock")?;
+        (m, l)
+    };
     if scan::hash(&m) != r.source_digests.manifest
         || r.source_digests.lock.as_deref() != Some(scan::hash(&l).as_str())
     {
@@ -249,7 +330,11 @@ fn review_locked(
     row_ids: &[String],
     profile: Profile,
     now: u64,
+    committed_dirty_lookup: bool,
 ) -> Result<Review> {
+    if stored.local_npm_preview_scan != committed_dirty_lookup {
+        return Err("Lookup mode differs from signed report".into());
+    }
     let rows = selected(&stored, row_ids)?;
     source(&stored, &profile, &rows)?;
     let mut nonce = [0u8; 16];
@@ -266,13 +351,15 @@ fn review_locked(
         rows: rows.clone(),
         created_at_ms: now,
         nonce: nonce.iter().map(|b| format!("{b:02x}")).collect(),
+        committed_dirty_lookup,
     };
     let lookup_id = store.put(state::LOCAL_NPM_LOOKUPS, &intent)?;
     Ok(Review {
-        confirmation: format!("CHECK LOCAL NPM VERSIONS {}", &lookup_id[..12]),
+        confirmation: check_phrase(committed_dirty_lookup, &lookup_id[..12]),
         lookup_id,
         profile,
         rows,
+        committed_dirty_lookup,
     })
 }
 /// Local review only. Reads reviewed local routing/runtime; performs no registry request.
@@ -284,11 +371,16 @@ pub fn review(
     row_ids: &[String],
     confirmation: &str,
 ) -> Result<Review> {
-    if confirmation != REVIEW_PHRASE {
-        return Err("Local version lookup review confirmation missing".into());
-    }
+    let committed_dirty_lookup = review_mode(confirmation)?;
     let _lease = store.operation_lease("projects", project_id)?;
-    let stored = latest(store, project_id, branch, scan_id)?;
+    let stored = latest(store, project_id, branch, scan_id, committed_dirty_lookup)?;
+    let _worktree = if committed_dirty_lookup {
+        let lock = crate::transaction::lock_worktree(store, &stored.report.scope.repo)?;
+        crate::transaction::ensure_worktree_clear(store, &stored.report.scope.repo)?;
+        Some(lock)
+    } else {
+        None
+    };
     // Fail invalid selections before inspecting credentials or runtime.
     selected(&stored, row_ids)?;
     let config = Config::discover(&stored.report.scope.repo)?;
@@ -299,13 +391,20 @@ pub fn review(
         row_ids,
         config.profile,
         approval::now_ms()?,
+        committed_dirty_lookup,
     )
 }
 fn recheck(store: &Store, intent: &Intent, project_id: &str, branch: &str) -> Result<StoredScan> {
     if intent.project.id != project_id || intent.scope.branch != branch {
         return Err("Lookup belongs to another project or branch".into());
     }
-    let stored = latest(store, project_id, branch, &intent.scan_id)?;
+    let stored = latest(
+        store,
+        project_id,
+        branch,
+        &intent.scan_id,
+        intent.committed_dirty_lookup,
+    )?;
     let ids = intent
         .rows
         .iter()
@@ -368,7 +467,7 @@ fn check_locked(
     let prefix = lookup_id
         .get(..12)
         .ok_or("Invalid local lookup identifier")?;
-    if confirmation != format!("CHECK LOCAL NPM VERSIONS {prefix}")
+    if confirmation != check_phrase(intent.committed_dirty_lookup, prefix)
         || now < intent.created_at_ms
         || now - intent.created_at_ms > TTL_MS
     {
@@ -379,7 +478,14 @@ fn check_locked(
         return Err("Local npm configuration changed; review again".into());
     }
     let manifest = source(&stored, profile, &intent.rows)?;
-    let consumed = scan::hash(format!("local-npm-lookup:{lookup_id}").as_bytes());
+    // Preserve the original one-use marker domain for clean historical
+    // lookups. Committed-dirty lookup has a distinct signed mode/domain.
+    let domain = if intent.committed_dirty_lookup {
+        "local-npm-lookup-committed-dirty"
+    } else {
+        "local-npm-lookup"
+    };
+    let consumed = scan::hash(format!("{domain}:{lookup_id}").as_bytes());
     // Project lease is held across the CAS and command. A failed command never
     // creates an implicit retry or a second authenticated registry request.
     if store
@@ -393,10 +499,14 @@ fn check_locked(
         &intent.rows,
         run(&manifest, &intent.rows).map_err(|_| "Local npm version lookup unavailable")?,
     )?;
-    recheck(store, &intent, project_id, branch)?;
+    let checked = recheck(store, &intent, project_id, branch)?;
+    if intent.committed_dirty_lookup {
+        source(&checked, profile, &intent.rows)?;
+    }
     Ok(LookupResult {
         lookup_id: lookup_id.into(),
         rows,
+        committed_dirty_lookup: intent.committed_dirty_lookup,
     })
 }
 /// Approved authenticated lookup; one request per exact signed selection.
@@ -413,22 +523,38 @@ pub fn check(
         .get(..12)
         .ok_or("Invalid local lookup identifier")?;
     let now = approval::now_ms()?;
-    if confirmation != format!("CHECK LOCAL NPM VERSIONS {prefix}")
+    if confirmation != check_phrase(intent.committed_dirty_lookup, prefix)
         || now < intent.created_at_ms
         || now - intent.created_at_ms > TTL_MS
     {
         return Err("Local version lookup confirmation missing or expired; review again".into());
     }
     let stored = recheck(store, &intent, project_id, branch)?;
+    let committed_dirty_lookup = intent.committed_dirty_lookup;
+    let _worktree = if committed_dirty_lookup {
+        let lock = crate::transaction::lock_worktree(store, &stored.report.scope.repo)?;
+        crate::transaction::ensure_worktree_clear(store, &stored.report.scope.repo)?;
+        Some(lock)
+    } else {
+        None
+    };
     let config = Config::discover(&stored.report.scope.repo)?;
-    check_locked(
+    let result = check_locked(
         store,
         intent,
         (lookup_id, project_id, branch, confirmation),
         &config.profile,
         approval::now_ms()?,
         |manifest, rows| crate::resolution::local_npm_versions(&config, manifest, rows),
-    )
+    )?;
+    // A changed user/project routing/runtime after the request does not grant
+    // a candidate for the new configuration. Never retry the consumed lookup.
+    if committed_dirty_lookup
+        && Config::discover(&stored.report.scope.repo)?.profile != config.profile
+    {
+        return Err("Local npm configuration changed; review again".into());
+    }
+    Ok(result)
 }
 #[cfg(test)]
 mod tests {
@@ -534,7 +660,7 @@ mod tests {
         })
         .unwrap();
         let row_id = "dependencies:@fixture/private".to_string();
-        let stored = latest(&store, "fixture", "main", &scan_id).unwrap();
+        let stored = latest(&store, "fixture", "main", &scan_id, false).unwrap();
         let p = profile();
         assert!(
             review_locked(
@@ -543,7 +669,8 @@ mod tests {
                 &scan_id,
                 &["missing".into()],
                 p.clone(),
-                100
+                100,
+                false
             )
             .is_err()
         );
@@ -554,7 +681,8 @@ mod tests {
                 &scan_id,
                 &[row_id.clone(), row_id.clone()],
                 p.clone(),
-                100
+                100,
+                false
             )
             .is_err()
         );
@@ -565,11 +693,27 @@ mod tests {
             std::slice::from_ref(&row_id),
             p.clone(),
             100,
+            false,
         )
         .unwrap();
         let intent: Intent = store
             .get(state::LOCAL_NPM_LOOKUPS, &review.lookup_id)
             .unwrap();
+        assert!(!intent.committed_dirty_lookup);
+        assert!(
+            !serde_json::to_value(&intent)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .contains_key("committedDirtyLookup")
+        );
+        assert!(
+            !serde_json::to_value(&review)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .contains_key("committedDirtyLookup")
+        );
         assert_eq!(review.rows[0].name, "@fixture/private");
         assert_eq!(review.rows[0].locked, "1.0.0");
         let no_run = |_: &[u8], _: &[LookupRow]| -> Result<Vec<LookupResultRow>> {
@@ -650,5 +794,247 @@ mod tests {
             fs::read(repo.join("package-lock.json")).unwrap(),
             serde_json::to_vec(&l).unwrap()
         );
+    }
+    #[test]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn signed_committed_dirty_lookup_exact_scope_modes_and_one_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let repo = root.join("repo");
+        fs::create_dir(&repo).unwrap();
+        for args in [
+            vec!["init", "-b", "main"],
+            vec!["config", "user.name", "Fixture"],
+            vec!["config", "user.email", "fixture@example.invalid"],
+            vec!["config", "core.autocrlf", "false"],
+        ] {
+            repository::git(&repo, &args).unwrap();
+        }
+        let m = json!({"name":"fixture","version":"1.0.0","dependencies":{"@fixture/private":"^1.0.0"}});
+        let l = json!({"name":"fixture","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":m.clone(),"node_modules/@fixture/private":{"version":"1.0.0","resolved":"https://registry.example.invalid/@fixture/private/-/private-1.0.0.tgz","integrity":format!("sha512-{}",STANDARD.encode([1;64]))}}});
+        let mb = serde_json::to_vec(&m).unwrap();
+        let lb = serde_json::to_vec(&l).unwrap();
+        fs::write(repo.join("package.json"), &mb).unwrap();
+        fs::write(repo.join("package-lock.json"), &lb).unwrap();
+        fs::write(repo.join("test.js"), b"committed source\n").unwrap();
+        repository::git(&repo, &["add", "."]).unwrap();
+        repository::git(&repo, &["commit", "-m", "fixture"]).unwrap();
+        repository::git(&repo, &["branch", "other"]).unwrap();
+        let store = Store::new(&root.join("state")).unwrap();
+        project::save(
+            &store,
+            project::Input {
+                id: "fixture".into(),
+                name: "Fixture".into(),
+                repo: repo.clone(),
+                default_branch: "main".into(),
+                branches: vec!["main".into(), "other".into()],
+                public_npm: false,
+                allowed_scopes: vec![],
+                public_composer_packages: vec![],
+                public_yarn_packages: vec![],
+                public_bun_packages: vec![],
+                public_nuget_packages: vec![],
+                public_nested_npm: false,
+                notifications: None,
+            },
+            false,
+            "REGISTER PROJECT fixture",
+        )
+        .unwrap();
+        let (ordinary, _) = project::scan_with(&store, "fixture", Some("main"), &|_| {
+            panic!("No public lookup approved")
+        })
+        .unwrap();
+        fs::write(repo.join("test.js"), b"unrelated local work\n").unwrap();
+        let preview = project::local_npm_committed_scan(&store, "fixture", "main").unwrap();
+        let p = profile();
+        let rows = ["dependencies:@fixture/private".into()];
+        assert!(!review_mode(REVIEW_PHRASE).unwrap());
+        assert!(review_mode(DIRTY_REVIEW_PHRASE).unwrap());
+        assert!(review_mode("YES").is_err());
+        assert!(latest(&store, "fixture", "main", &ordinary, true).is_err());
+        assert!(latest(&store, "fixture", "main", &preview.scan_id, false).is_err());
+        assert!(latest(&store, "fixture", "other", &preview.scan_id, true).is_err());
+        let signed = latest(&store, "fixture", "main", &preview.scan_id, true).unwrap();
+        assert!(signed.local_npm_preview_scan && signed.report.scope.dirty);
+        assert!(
+            review_locked(
+                &store,
+                signed.clone(),
+                &preview.scan_id,
+                &rows,
+                p.clone(),
+                100,
+                false
+            )
+            .is_err()
+        );
+        let make_review = || {
+            review_locked(
+                &store,
+                signed.clone(),
+                &preview.scan_id,
+                &rows,
+                p.clone(),
+                100,
+                true,
+            )
+            .unwrap()
+        };
+        let review = make_review();
+        let intent: Intent = store
+            .get(state::LOCAL_NPM_LOOKUPS, &review.lookup_id)
+            .unwrap();
+        assert!(intent.committed_dirty_lookup && review.committed_dirty_lookup);
+        assert_eq!(
+            serde_json::to_value(&intent).unwrap()["committedDirtyLookup"],
+            true
+        );
+        assert_eq!(
+            serde_json::to_value(&review).unwrap()["committedDirtyLookup"],
+            true
+        );
+        assert_eq!(
+            review.confirmation,
+            format!(
+                "CHECK COMMITTED NPM DIRTY VERSIONS {}",
+                &review.lookup_id[..12]
+            )
+        );
+        let no_run = |_: &[u8], _: &[LookupRow]| -> Result<Vec<LookupResultRow>> {
+            panic!("Invalid dirty scope/consent must not query registry")
+        };
+        let req = (
+            &review.lookup_id[..],
+            "fixture",
+            "main",
+            &review.confirmation[..],
+        );
+        assert!(
+            check_locked(
+                &store,
+                intent.clone(),
+                (
+                    &review.lookup_id,
+                    "fixture",
+                    "main",
+                    &check_phrase(false, &review.lookup_id[..12])
+                ),
+                &p,
+                100,
+                no_run
+            )
+            .is_err()
+        );
+        assert!(
+            check_locked(
+                &store,
+                intent.clone(),
+                (&review.lookup_id, "fixture", "other", &review.confirmation),
+                &p,
+                100,
+                no_run
+            )
+            .is_err()
+        );
+        assert!(
+            check_locked(
+                &store,
+                intent.clone(),
+                (&review.lookup_id, "wrong", "main", &review.confirmation),
+                &p,
+                100,
+                no_run
+            )
+            .is_err()
+        );
+        assert!(check_locked(&store, intent.clone(), req, &p, 100 + TTL_MS + 1, no_run).is_err());
+        let mut changed = p.clone();
+        changed.runtime_fingerprint = "different-runtime".into();
+        assert!(check_locked(&store, intent.clone(), req, &changed, 100, no_run).is_err());
+        let mut changed = p.clone();
+        changed.fingerprint = "different-config".into();
+        assert!(check_locked(&store, intent.clone(), req, &changed, 100, no_run).is_err());
+        fs::write(repo.join("package.json"), b"{}").unwrap();
+        assert!(check_locked(&store, intent.clone(), req, &p, 100, no_run).is_err());
+        repository::git(&repo, &["add", "package.json"]).unwrap();
+        fs::write(repo.join("package.json"), &mb).unwrap();
+        assert!(check_locked(&store, intent.clone(), req, &p, 100, no_run).is_err());
+        repository::git(&repo, &["reset", "HEAD", "--", "package.json"]).unwrap();
+        fs::write(
+            repo.join(".npmrc"),
+            b"registry=https://registry.example.invalid/\n",
+        )
+        .unwrap();
+        assert!(check_locked(&store, intent.clone(), req, &p, 100, no_run).is_err());
+        fs::remove_file(repo.join(".npmrc")).unwrap();
+        fs::write(repo.join("yarn.lock"), b"competing lock").unwrap();
+        assert!(check_locked(&store, intent.clone(), req, &p, 100, no_run).is_err());
+        fs::remove_file(repo.join("yarn.lock")).unwrap();
+        let observed = |manifest: &[u8], selected: &[LookupRow]| {
+            assert_eq!(manifest, mb);
+            assert_eq!(selected.len(), 1);
+            assert_eq!(selected[0].name, "@fixture/private");
+            Ok(vec![LookupResultRow {
+                id: selected[0].id.clone(),
+                locked: "1.0.0".into(),
+                versions: vec!["2.0.0".into(), "1.2.0".into()],
+                recommended: Some("1.2.0".into()),
+                status: "checked".into(),
+            }])
+        };
+        let result = check_locked(&store, intent.clone(), req, &p, 100, observed).unwrap();
+        assert!(result.committed_dirty_lookup);
+        assert_eq!(
+            serde_json::to_value(&result).unwrap()["committedDirtyLookup"],
+            true
+        );
+        assert_eq!(result.rows[0].recommended.as_deref(), Some("1.2.0"));
+        assert!(check_locked(&store, intent.clone(), req, &p, 100, no_run).is_err());
+        assert_eq!(fs::read(repo.join("package.json")).unwrap(), mb);
+        assert_eq!(fs::read(repo.join("package-lock.json")).unwrap(), lb);
+        assert_eq!(
+            fs::read(repo.join("test.js")).unwrap(),
+            b"unrelated local work\n"
+        );
+        // Relevant drift after the single request discards the result and keeps
+        // the receipt consumed: never replay a request under changed scope.
+        let review = make_review();
+        let intent: Intent = store
+            .get(state::LOCAL_NPM_LOOKUPS, &review.lookup_id)
+            .unwrap();
+        let req = (
+            &review.lookup_id[..],
+            "fixture",
+            "main",
+            &review.confirmation[..],
+        );
+        assert!(
+            check_locked(
+                &store,
+                intent.clone(),
+                req,
+                &p,
+                100,
+                |manifest, selected| {
+                    let result = observed(manifest, selected);
+                    fs::write(repo.join("package-lock.json"), b"{}").unwrap();
+                    result
+                }
+            )
+            .is_err()
+        );
+        fs::write(repo.join("package-lock.json"), &lb).unwrap();
+        assert!(check_locked(&store, intent, req, &p, 100, no_run).is_err());
+        // Cleaning unrelated work removes the dirty-apply capability and
+        // never converts this signed mode into an ordinary lookup. The
+        // earlier ordinary report cannot bypass the preview epoch.
+        fs::write(repo.join("test.js"), b"committed source\n").unwrap();
+        assert!(latest(&store, "fixture", "main", &preview.scan_id, true).is_err());
+        assert!(latest(&store, "fixture", "main", &preview.scan_id, false).is_err());
+        assert!(latest(&store, "fixture", "main", &ordinary, false).is_err());
+        repository::git(&repo, &["commit", "--allow-empty", "-m", "new head"]).unwrap();
+        assert!(latest(&store, "fixture", "main", &preview.scan_id, true).is_err());
     }
 }

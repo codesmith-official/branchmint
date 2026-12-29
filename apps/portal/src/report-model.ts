@@ -1,4 +1,5 @@
 import type {Inspection,ProjectItem,Report,Row,Plan} from './types';
+import {validLocalNpmAvailability} from './local-npm-upgrade-model.ts';
 
 export function summarizeRows(rows:Row[],ignored:Set<string>){
  const available=rows.filter(r=>r.status==='update_available'&&!ignored.has(r.id));
@@ -45,9 +46,10 @@ const redundantWarnings=new Set([
 ]);
 export function reportGate(report:Report|null){
  if(!report)return {fresh:false,canApprove:false,issues:[] as string[],warnings:[] as string[],working:false};
- const r=report.stored.report,working=r.mode==='working-tree',dirty=report.workingTreeDirty||working||report.historicalWorkingTree===true;
+ const r=report.stored.report,working=r.mode==='working-tree',preview=report.stored.localNpmPreviewScan===true||report.localNpmAvailability?.previewOnly===true&&report.localNpmAvailability.canPrepare,dirty=report.workingTreeDirty||working||report.historicalWorkingTree===true||preview;
  const issues:string[]=[],rootExists=hasRootNpm(r),rootComplete=r.summary?!r.rootCoverageIncomplete&&r.summary.unchecked===0:report.complete;
- if(report.historicalWorkingTree)issues.push('This is your last saved read-only working-tree report. Your files may have changed since it was captured. Recheck the selected branch; only a fresh clean committed report can authorize updates.');
+ if(preview)issues.push('This committed-files report excludes uncommitted changes and cannot authorize ordinary approvals. '+(report.localNpmAvailability?.canPrepareDirtyApply?'Choose the separate local npm workflow to prepare exact updates with unrelated changes, or a permanently read-only preview.':'Preview-only plans cannot apply. Resolve local changes yourself, then run a fresh normal check for a new ordinary plan.'));
+ else if(report.historicalWorkingTree)issues.push('This is your last saved read-only working-tree report. Your files may have changed since it was captured. Recheck the selected branch; only a fresh clean committed report can authorize updates.');
  else if(dirty)issues.push(working
   ?'This report reads your uncommitted working files. It is read-only. Finish or otherwise resolve the local changes yourself, then recheck a clean checkout.'
   :'Your current checkout has local changes. The selected committed branch was inspected, but approval requires a clean checkout. Resolve those changes yourself, then recheck.');
@@ -95,7 +97,7 @@ function safeSections(r:Record<string,unknown>,readOnly=false):boolean{
  return true;
 }
 function scopedStored(v:unknown,scope:OverviewScope,mode:string):v is Report['stored']{
- if(!record(v)||!stamp(v.createdAtMs)||!record(v.report))return false;
+ if(!record(v)||!stamp(v.createdAtMs)||!record(v.report)||(v.localNpmPreviewScan!==undefined&&typeof v.localNpmPreviewScan!=='boolean')||(mode==='working-tree'&&v.localNpmPreviewScan===true))return false;
  const r=v.report;
  return r.mode===mode&&record(r.project)&&r.project.id===scope.projectId&&r.project.digest===scope.bindingDigest&&record(r.scope)&&
  r.scope.repo===scope.repo&&r.scope.branch===scope.branch&&typeof r.scope.commit==='string'&&hexCommit.test(r.scope.commit)&&
@@ -107,6 +109,7 @@ export function reportMatchesOverviewScope(report:Report|null,scope:OverviewScop
  return r.project?.id===scope.projectId&&r.project.digest===scope.bindingDigest&&r.scope.repo===scope.repo&&r.scope.branch===scope.branch;
 }
 function safeCapabilities(v:Record<string,unknown>,scope:OverviewScope,stored:Report['stored']):boolean{
+ if(v.localNpmAvailability!==undefined&&!validLocalNpmAvailability(v.localNpmAvailability))return false;
  const readiness=v.upgradeReadiness;
  if(readiness!==undefined&&(!record(readiness)||Object.values(readiness).some(x=>!record(x)||typeof x.state!=='string'||typeof x.reason!=='string'||['adapter','platform','expectedVersion'].some(k=>x[k]!==undefined&&typeof x[k]!=='string')||x.enabled!==undefined&&typeof x.enabled!=='boolean')))return false;
  const u=v.upgradeScope;
@@ -116,21 +119,25 @@ function safeCapabilities(v:Record<string,unknown>,scope:OverviewScope,stored:Re
 function isReport(v:unknown,scope:OverviewScope,mode:'committed'|'working-tree'):v is Report{
  return record(v)&&typeof v.scanId==='string'&&hex64.test(v.scanId)&&scopedStored(v.stored,scope,mode)&&
  typeof v.stale==='boolean'&&typeof v.workingTreeDirty==='boolean'&&typeof v.complete==='boolean'&&strings(v.ignored)&&(v.historicalWorkingTree===undefined||v.historicalWorkingTree===false)&&
- (mode==='working-tree'?v.stored.report.scope.dirty===true&&v.workingTreeDirty===true&&v.ignored.length===0&&(v.upgradeScope===undefined||v.upgradeScope===null)&&v.upgradeReadiness===undefined:safeCapabilities(v,scope,v.stored));
+ (mode==='working-tree'?v.stored.report.scope.dirty===true&&v.workingTreeDirty===true&&v.ignored.length===0&&(v.upgradeScope===undefined||v.upgradeScope===null)&&v.upgradeReadiness===undefined&&(v.localNpmAvailability===undefined||validLocalNpmAvailability(v.localNpmAvailability)&&!v.localNpmAvailability.canPrepare):safeCapabilities(v,scope,v.stored));
 }
-function isCommitted(v:unknown,scope:OverviewScope):v is Report{return isReport(v,scope,'committed')}
+function isCommitted(v:unknown,scope:OverviewScope,allowPreview=false):v is Report{return isReport(v,scope,'committed')&&(allowPreview||v.stored.localNpmPreviewScan!==true)}
 export function verifiedScanResponse(v:unknown,scope:OverviewScope):Report{
- if(!isReport(v,scope,'committed')&&!isReport(v,scope,'working-tree'))throw Error('Scan response could not be verified. Recheck the selected branch.');
+ if(!isCommitted(v,scope)&&!isReport(v,scope,'working-tree'))throw Error('Scan response could not be verified. Recheck the selected branch.');
  return v;
 }
 // Matching includes the actual signed snapshot, not merely a project/branch
 // name that can survive several newer scans in the same session.
+export function verifiedLocalNpmPreviewResponse(v:unknown,scope:OverviewScope):Report{
+ if(!isCommitted(v,scope,true)||v.stored.localNpmPreviewScan!==true||!validLocalNpmAvailability(v.localNpmAvailability)||!v.localNpmAvailability.previewOnly||!v.localNpmAvailability.canPrepare||v.stale!==true||v.workingTreeDirty!==true||v.stored.report.ecosystem!=='npm'||v.stored.report.rootNode===false||v.stored.report.scope.checkedOut!==scope.branch||!hex64.test(v.stored.report.sourceDigests?.manifest||'')||!hex64.test(v.stored.report.sourceDigests?.lock||''))throw Error('Committed preview could not be verified. Recheck the selected branch.');
+ return v;
+}
 export function sameReportSnapshot(a:Report|null,b:Report|null):boolean{
  if(!a||!b)return false;
  const ar=a.stored.report,br=b.stored.report;
- return !!ar.project&&!!br.project&&hex64.test(ar.project.digest)&&hex64.test(br.project.digest)&&a.scanId===b.scanId&&a.stored.createdAtMs===b.stored.createdAtMs&&ar.project?.id===br.project?.id&&ar.project?.digest===br.project?.digest&&
+ return !!ar.project&&!!br.project&&hex64.test(ar.project.digest)&&hex64.test(br.project.digest)&&a.scanId===b.scanId&&a.stored.createdAtMs===b.stored.createdAtMs&&a.stored.localNpmPreviewScan===b.stored.localNpmPreviewScan&&ar.project?.id===br.project?.id&&ar.project?.digest===br.project?.digest&&
  ar.scope.repo===br.scope.repo&&ar.scope.branch===br.scope.branch&&ar.scope.commit===br.scope.commit&&ar.mode===br.mode&&
- a.historicalWorkingTree===b.historicalWorkingTree&&a.stale===b.stale&&a.workingTreeDirty===b.workingTreeDirty&&a.complete===b.complete&&ar.scope.dirty===br.scope.dirty&&ar.scope.checkedOut===br.scope.checkedOut&&a.ignored.length===b.ignored.length&&a.ignored.every(id=>b.ignored.includes(id));
+ a.historicalWorkingTree===b.historicalWorkingTree&&a.localNpmAvailability?.previewOnly===b.localNpmAvailability?.previewOnly&&a.localNpmAvailability?.canPrepare===b.localNpmAvailability?.canPrepare&&a.localNpmAvailability?.canPrepareDirtyApply===b.localNpmAvailability?.canPrepareDirtyApply&&a.stale===b.stale&&a.workingTreeDirty===b.workingTreeDirty&&a.complete===b.complete&&ar.scope.dirty===br.scope.dirty&&ar.scope.checkedOut===br.scope.checkedOut&&a.ignored.length===b.ignored.length&&a.ignored.every(id=>b.ignored.includes(id));
 }
 export function verifiedIgnored(v:unknown):string[]{
  if(!record(v)||!strings(v.ignored))throw Error('Ignore response could not be verified. Recheck the selected branch.');

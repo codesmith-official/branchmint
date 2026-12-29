@@ -664,12 +664,13 @@ fn run_local_npm(store: &Store, plan: &Plan, run: &mut PreparedRun) -> Result<()
         .as_ref()
         .ok_or("Local registry plan required")?;
     let current = repository::scope(&plan.scope.repo, &plan.scope.branch)?;
-    if current.dirty
+    if (!(plan.local_npm_preview_only || plan.local_npm_allow_unrelated_dirty) && current.dirty)
         || current.checked_out.as_deref() != Some(plan.scope.branch.as_str())
         || current.commit != plan.scope.commit
     {
         return Err("Clean exact selected worktree required".into());
     }
+    approval::check_local_before_prepare(plan)?;
     let config = crate::local_npm_config::Config::discover(&plan.scope.repo)?;
     if config.profile != *profile {
         return Err("Local npm config or credential source changed; review a fresh plan".into());
@@ -770,6 +771,9 @@ fn run_local_npm(store: &Store, plan: &Plan, run: &mut PreparedRun) -> Result<()
         return Ok(());
     }
     approval::check_fresh(store, plan)?;
+    if plan.local_npm_allow_unrelated_dirty {
+        approval::check_local_before_prepare(plan)?;
+    }
     store.write_run_artifact(&run.artifact_token, "package.json", &m)?;
     store.write_run_artifact(&run.artifact_token, "package-lock.json", &l)?;
     run.artifacts = Some(Digests {
@@ -777,7 +781,12 @@ fn run_local_npm(store: &Store, plan: &Plan, run: &mut PreparedRun) -> Result<()
         lock: Some(scan::hash(&l)),
     });
     run.lock_delta = delta;
-    run.status = "prepared".into();
+    run.status = if plan.local_npm_preview_only {
+        "preview_prepared"
+    } else {
+        "prepared"
+    }
+    .into();
     Ok(())
 }
 pub fn prepare(
@@ -795,7 +804,11 @@ pub fn prepare(
         .transpose()?;
     approval::verify(store, plan_id, receipt_id)?;
     let local = plan.local_npm.is_some();
-    let check_prefix = if local {
+    let check_prefix = if plan.local_npm_allow_unrelated_dirty {
+        "RUN LOCAL NPM DIRTY APPLY AND TRUSTED CHECKS "
+    } else if plan.local_npm_preview_only {
+        "RUN LOCAL NPM PREVIEW AND TRUSTED CHECKS "
+    } else if local {
         "RUN LOCAL NPM AND TRUSTED CHECKS "
     } else {
         "RUN TRUSTED CHECKS "
@@ -913,6 +926,8 @@ fn verified_run_mode(
         || run.status
             != if repair {
                 "compatibility_review_required"
+            } else if p.local_npm_preview_only {
+                "preview_prepared"
             } else {
                 "prepared"
             }

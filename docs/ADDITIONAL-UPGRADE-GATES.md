@@ -1,6 +1,6 @@
 # Additional dependency-manager upgrade gates (private development)
 
-> Historical design/qualification contract. The public Alpha.9 release adds only independently qualified Linux x64 root pnpm v9, Yarn Classic 1.22.22 and Bun 1.5.0 text v2; all other manager/platform gates remain closed in Alpha.9. Unreleased Alpha.10 candidate adds exact Linux x64 root Berry 4.19.0 metadata v10/cacheKey10c0 direct stable unscoped public leaf only after CI #33 direct Action qualification; final release verification remains pending.
+> Historical design/qualification contract. The public Alpha.9 release adds only independently qualified Linux x64 root pnpm v9, Yarn Classic 1.22.22 and Bun 1.5.0 text v2; all other manager/platform gates remain closed in Alpha.9. Unreleased Alpha.11 candidate adds exact Linux x64 root Berry 4.19.0 metadata v10/cacheKey10c0 direct stable unscoped public leaf only after CI #33 direct Action qualification; final release verification remains pending.
 
 ## Historical pre-Alpha.9 development record
 

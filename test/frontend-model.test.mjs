@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {summarizeRows,matchWorkspace,reportGate,reportTotals,hasRootNpm,rootLookupAllowed,exactConsent,isAlternateManager} from '../apps/portal/src/report-model.ts';
+import {summarizeRows,matchWorkspace,reportGate,reportTotals,hasRootNpm,rootLookupAllowed,exactConsent,isAlternateManager,verifiedLocalNpmPreviewResponse,verifiedScanResponse,sameReportSnapshot,createOverviewOperations} from '../apps/portal/src/report-model.ts';
 
 test('report status counts confirmed updates only, not unknown candidates or ignored rows',()=>{
  const rows=[{id:'a',status:'update_available',updateType:'patch',actionable:true},{id:'b',status:'unknown',updateType:'major',actionable:false},{id:'c',status:'lookup_failed',updateType:null,actionable:false},{id:'d',status:'up_to_date',updateType:null,actionable:false},{id:'e',status:'update_available',updateType:'minor',actionable:true},{id:'f',status:'update_available',updateType:'release',actionable:false},{id:'g',status:'unsupported',updateType:null,actionable:false}];
@@ -70,3 +70,25 @@ test('alternate managers require separate exact-name authorization and cannot us
  test('alternate manager reports point to separately approved local workflow without claiming direct chat approval',()=>{
  for(const ecosystem of ['pnpm','yarn','bun']) { const r={workingTreeDirty:false,stale:false,complete:true,stored:{report:{mode:'committed',ecosystem,warnings:['Yarn/Bun updates are report-only; package manager commands are not executed.','pnpm v9: resolved versions and public update comparison supported; applying upgrades remains disabled.','Unrelated recorded warning'],summary:{unchecked:0}}}};const g=reportGate(r);assert.equal(g.canApprove,false);assert(g.issues.some(s=>s.includes('Manager upgrade workflow')&&s.includes('No automatic upgrades')));assert.deepEqual(g.warnings,['Unrelated recorded warning']); }
  });
+
+test('explicit committed preview must be signed and scoped; no normal approval even if clean',()=>{
+ const digest='a'.repeat(64),commit='b'.repeat(40),scope={projectId:'p',repo:'/fixture',branch:'main',bindingDigest:digest};
+ const row={id:'dependencies:x',category:'dependencies',name:'x',declared:'1.0.0',locked:'1.0.0',latest:null,wanted:null,recommended:null,updateType:null,status:'unknown',actionable:false,reason:'Unchecked'};
+ const v={scanId:digest,stale:true,workingTreeDirty:true,complete:false,ignored:[],localNpmAvailability:{canPrepare:true,previewOnly:true,reason:'Preview only'},stored:{createdAtMs:1,localNpmPreviewScan:true,report:{mode:'committed',ecosystem:'npm',framework:'Node.js',project:{id:'p',digest},sourceDigests:{manifest:digest,lock:digest},scope:{repo:'/fixture',branch:'main',checkedOut:'main',commit,dirty:false},rows:[row],summary:{total:1,updates:0,unchecked:1,actionable:0},warnings:[]}}};
+ assert.equal(verifiedLocalNpmPreviewResponse(v,scope),v);assert(!reportGate(v).canApprove);assert(!reportGate(v).fresh);
+ assert.throws(()=>verifiedLocalNpmPreviewResponse({...v,stored:{...v.stored,localNpmPreviewScan:false}},scope));
+ assert.throws(()=>verifiedLocalNpmPreviewResponse({...v,localNpmAvailability:{canPrepare:true,previewOnly:false,reason:'Normal'}},scope));
+ assert.throws(()=>verifiedLocalNpmPreviewResponse({...v,stale:false},scope));assert.throws(()=>verifiedLocalNpmPreviewResponse({...v,workingTreeDirty:false},scope));
+ assert.throws(()=>verifiedScanResponse(v,scope));assert.throws(()=>verifiedLocalNpmPreviewResponse(v,{...scope,branch:'other'}));
+ const changed={...v,stored:{...v.stored,localNpmPreviewScan:false}};assert(!sameReportSnapshot(v,changed));
+ const operations=createOverviewOperations();operations.sync('main');const ticket=operations.begin('main');assert(operations.current(ticket));operations.sync('other');assert(!operations.current(ticket));assert(!operations.finish(ticket));
+});
+
+test('dirty-allowed committed report is still blocked from ordinary approval and scope generation changes',()=>{
+ const digest='a'.repeat(64),commit='b'.repeat(40),scope={projectId:'p',repo:'/fixture',branch:'main',bindingDigest:digest};
+ const row={id:'dependencies:x',category:'dependencies',name:'x',declared:'1.0.0',locked:'1.0.0',latest:null,wanted:null,recommended:null,updateType:null,status:'unknown',actionable:false,reason:'Unchecked'};
+ const v={scanId:digest,stale:true,workingTreeDirty:true,complete:false,ignored:[],localNpmAvailability:{canPrepare:true,previewOnly:true,canPrepareDirtyApply:true,reason:'Dirty update available'},stored:{createdAtMs:1,localNpmPreviewScan:true,report:{mode:'committed',ecosystem:'npm',framework:'Node.js',project:{id:'p',digest},sourceDigests:{manifest:digest,lock:digest},scope:{repo:'/fixture',branch:'main',checkedOut:'main',commit,dirty:true},rows:[row],summary:{total:1,updates:0,unchecked:1,actionable:0},warnings:[]}}};
+ assert.equal(verifiedLocalNpmPreviewResponse(v,scope),v);assert(!reportGate(v).canApprove);assert.throws(()=>verifiedScanResponse(v,scope));
+ const changed={...v,localNpmAvailability:{...v.localNpmAvailability,canPrepareDirtyApply:false}};assert(!sameReportSnapshot(v,changed));
+ assert.throws(()=>verifiedLocalNpmPreviewResponse({...v,localNpmAvailability:{...v.localNpmAvailability,canPrepareDirtyApply:'true'}},scope));
+});

@@ -589,6 +589,53 @@ pub(crate) fn scan_with(
 ) -> Result<(String, StoredScan)> {
     scan_with_source(store, id, branch, fetch, "manual")
 }
+
+pub(crate) fn local_npm_committed_scan(
+    store: &Store,
+    id: &str,
+    branch: &str,
+) -> Result<LatestReport> {
+    let _lease = store.operation_lease("projects", id)?;
+    let (binding, p, selected) = select(store, id, Some(branch))?;
+    let scope = repository::scope(&p.repo, &selected)?;
+    let _worktree = crate::transaction::lock_worktree(store, &scope.repo)?;
+    crate::transaction::ensure_worktree_clear(store, &scope.repo)?;
+    let (m, l) = crate::approval::preview_scope(&scope)?;
+    if !scope.dirty {
+        return Err("Use a fresh ordinary scan for a clean selected branch".into());
+    }
+    let mut report = scan::scan(&scope.repo, &selected, false, Lookup::None)?;
+    if report.scope != scope
+        || !report.root_node
+        || report.ecosystem != "npm"
+        || report.root_coverage_incomplete
+        || !report.coverage_warnings.is_empty()
+        || report.source_digests.manifest != scan::hash(&m)
+        || report.source_digests.lock.as_deref() != Some(scan::hash(&l).as_str())
+    {
+        return Err("Fresh registered committed root npm report required".into());
+    }
+    report.project = Some(binding);
+    verify_binding(
+        store,
+        report.project.as_ref(),
+        &scope.repo,
+        &scope.branch,
+        &report.registry,
+        &report.allowed_scopes,
+    )?;
+    crate::approval::preview_scope(&scope)?;
+    let complete = report.complete();
+    let (scan_id, stored) = approval::store_preview_report(store, report)?;
+    record_preview_epoch(store, &scan_id, &stored)?;
+    Ok(LatestReport {
+        scan_id,
+        stored,
+        stale: true,
+        working_tree_dirty: true,
+        complete,
+    })
+}
 pub fn scan_project(store: &Store, id: &str, branch: Option<&str>) -> Result<(String, StoredScan)> {
     let registry = PublicRegistry::default();
     scan_with(store, id, branch, &|name| registry.fetch(name))
@@ -623,6 +670,58 @@ pub struct LatestReport {
 }
 fn report_key(binding: &Binding, branch: &str) -> Result<String> {
     Ok(scan::hash(&serde_json::to_vec(&(binding, branch))?))
+}
+
+/// Separate signed preview epoch; never replaces the ordinary report cache,
+/// history, or notification eligibility. Ordinary local plans require a clean
+/// scan newer than the last explicit committed preview for this binding/branch.
+fn record_preview_epoch(store: &Store, id: &str, stored: &StoredScan) -> Result<()> {
+    let r = &stored.report;
+    let project = r.project.clone().ok_or("Registered preview required")?;
+    if !stored.local_npm_preview_scan {
+        return Err("Expected explicit preview report".into());
+    }
+    let key = report_key(&project, &r.scope.branch)?;
+    let old = store.named_get::<LatestIndex>("local-npm-preview-reports", &key)?;
+    let index = LatestIndex {
+        project,
+        branch: r.scope.branch.clone(),
+        scan_id: id.into(),
+        checked_at_ms: stored.created_at_ms,
+        commit: r.scope.commit.clone(),
+        complete: r.complete(),
+    };
+    store.named_save(
+        "local-npm-preview-reports",
+        &key,
+        &index,
+        old.as_ref().map(|(id, _)| id.as_str()),
+    )?;
+    Ok(())
+}
+pub(crate) fn local_preview_requires_new_scan(store: &Store, stored: &StoredScan) -> Result<bool> {
+    let r = &stored.report;
+    let Some(binding) = r.project.as_ref() else {
+        return Ok(false);
+    };
+    let key = report_key(binding, &r.scope.branch)?;
+    let Some((_, idx)) = store.named_get::<LatestIndex>("local-npm-preview-reports", &key)? else {
+        return Ok(false);
+    };
+    let seen: StoredScan = store.get(crate::state::SCANS, &idx.scan_id)?;
+    if !seen.local_npm_preview_scan
+        || idx.project != *binding
+        || seen.report.project.as_ref() != Some(binding)
+        || idx.branch != r.scope.branch
+        || seen.report.scope.branch != idx.branch
+        || seen.report.scope.repo != r.scope.repo
+        || idx.commit != seen.report.scope.commit
+        || idx.checked_at_ms != seen.created_at_ms
+        || idx.complete != seen.report.complete()
+    {
+        return Err("Committed npm preview index identity mismatch".into());
+    }
+    Ok(stored.created_at_ms <= idx.checked_at_ms)
 }
 fn record_latest(store: &Store, key: &str, id: &str, report: &StoredScan) -> Result<()> {
     let r = &report.report;

@@ -21,6 +21,8 @@ const secret='synthetic-local-registry-fixture-token';
 const selectPrivate=process.env.BRANCHMINT_FIXTURE_SELECT_PRIVATE==='1';
 const drift=process.env.BRANCHMINT_FIXTURE_CONFIG_DRIFT==='1';
 const checkVersions=process.env.BRANCHMINT_FIXTURE_CHECK_VERSIONS==='1';
+const previewFixture=process.env.BRANCHMINT_FIXTURE_COMMITTED_PREVIEW==='1';
+const dirtyFixture=process.env.BRANCHMINT_FIXTURE_DIRTY_APPLY==='1';
 const key=path.join(temp,'key.pem'),cert=path.join(temp,'cert.pem');
 execFileSync(openssl,['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1'],{cwd:temp,stdio:'ignore'});
 const npmCandidates=[path.join(path.dirname(process.execPath),'node_modules','npm','bin','npm-cli.js'),path.resolve(path.dirname(process.execPath),'../lib/node_modules/npm/bin/npm-cli.js')];
@@ -29,7 +31,7 @@ assert(npm,'Existing official npm CLI required');
 function child(executable,args,env,cwd){
  return new Promise((resolve,reject)=>{const c=spawn(executable,args,{cwd,env,windowsHide:true,stdio:['ignore','pipe','pipe']});let out='',err='';c.stdout.on('data',x=>out+=x.toString());c.stderr.on('data',x=>err+=x.toString());c.on('error',reject);const timer=setTimeout(()=>{c.kill();reject(Error('Fixture command timed out'))},180000);c.on('close',code=>{clearTimeout(timer);resolve({code,out,err})})});
 }
-function git(...args){return execFileSync('git',['-C',repo,...args],{stdio:'pipe',windowsHide:true}).toString().trim();}
+function git(...args){return execFileSync('git',['-C',repo,...args],{env:{...process.env,GIT_OPTIONAL_LOCKS:'0'},stdio:'pipe',windowsHide:true}).toString().trim();}
 function createPackage(name,version,dependencies={}){
  const d=path.join(temp,'pack-'+name.replace(/[^a-z0-9]/gi,'-')+'-'+version);fs.mkdirSync(d);
  fs.writeFileSync(path.join(d,'package.json'),JSON.stringify({name,version,main:'index.js',dependencies}));
@@ -87,7 +89,112 @@ try{
  const project='local-npm-fixture',branch='main';
  const setup=await call({action:'setup_draft',request:{projectId:project,name:'Local npm disposable fixture',repo,workspace:null,branch,automaticCheck:false,intervalHours:24,publicNpm:false,allowedScopes:[],notifications:null,replace:false},notification_mode:'disabled',notification_settings:null});
  await call({action:'setup_confirm',draft_id:setup.draftId,confirmation:'CONFIGURE '+setup.draftId.slice(0,12)});
- const report=await call({action:'scan',project_id:project,branch});const scanId=report.scanId;assert(scanId);
+ let report=await call({action:'scan',project_id:project,branch});let scanId=report.scanId;assert(scanId);
+ if(previewFixture){
+ const source=path.join(repo,'check.js'),committedSource=fs.readFileSync(source);
+ assert.equal(report.localNpmAvailability.canPrepare,true);assert.equal(report.localNpmAvailability.previewOnly,false);
+ fs.writeFileSync(source,"throw Error('uncommitted source must never run in preview');\n");
+ const work=await call({action:'scan',project_id:project,branch});
+ assert.equal(work.localNpmAvailability.canPrepare,false);assert.equal(work.localNpmAvailability.previewOnly,true);
+ const committedReq={action:'local_npm_committed_scan',project_id:project,branch};
+ assert.equal((await req(committedReq,false)).status,403);
+ fs.writeFileSync(path.join(repo,'package.json'),Buffer.from('{}'));
+ assert.equal((await req(committedReq)).status,400,'Dirty package pair must block preview');fs.writeFileSync(path.join(repo,'package.json'),beforeM);
+ const committed=await call(committedReq);
+ assert.equal(committed.stored.localNpmPreviewScan,true);assert.equal(committed.stored.report.mode,'committed');
+ assert.equal(committed.localNpmAvailability.canPrepare,true);assert.equal(committed.localNpmAvailability.previewOnly,true);
+ assert.equal(requests.length,0,'Explicit committed preview scan must not query registry');
+ const previewPlan={action:'local_npm_plan',project_id:project,branch,scan_id:committed.scanId,selections:[{id:'dependencies:bm-public',target:'1.0.1'}],preview_only:true,confirmation:'REVIEW COMMITTED NPM PREVIEW'};
+ assert.equal((await req({...previewPlan,confirmation:'REVIEW LOCAL NPM'})).status,400);
+ assert.equal((await req({...previewPlan,preview_only:false,confirmation:'REVIEW LOCAL NPM'})).status,400);
+ const p=await call(previewPlan);assert.equal(p.plan.localNpmPreviewOnly,true);
+ const approve={action:'approve',project_id:project,plan_id:p.planId,confirmation:'AUTHORIZE LOCAL NPM PREVIEW '+p.planId.slice(0,12)};
+ assert.equal((await req({...approve,confirmation:'AUTHORIZE LOCAL NPM '+p.planId.slice(0,12)})).status,400);
+ const r=await call(approve);assert.equal(requests.length,0);
+ const prep={action:'prepare',project_id:project,plan_id:p.planId,receipt_id:r.receiptId,confirmation:'RUN LOCAL NPM PREVIEW AND TRUSTED CHECKS '+p.planId.slice(0,12)};
+ assert.equal((await req({...prep,confirmation:'RUN LOCAL NPM AND TRUSTED CHECKS '+p.planId.slice(0,12)})).status,400);
+ fs.writeFileSync(userconfig,'registry='+privateRegistry+'\n');
+ assert.equal((await req(prep)).status,400,'Preview reviewed config drift blocks before native requests');
+ fs.writeFileSync(userconfig,'registry='+publicRegistry+'\n');assert.equal(requests.length,0);
+ const prepared=await call(prep);assert.equal(prepared.run.status,'preview_prepared');assert.equal(prepared.run.validation.state,'passed');
+ assert(prepared.run.lockDelta.some(x=>x.path==='node_modules/bm-public'&&x.after==='1.0.1'));assert(requests.some(x=>x.isPrivate));assert(!violation);
+ assert.deepEqual(fs.readFileSync(path.join(repo,'package.json')),beforeM);assert.deepEqual(fs.readFileSync(path.join(repo,'package-lock.json')),beforeL);
+ assert(fs.readFileSync(source).includes(Buffer.from('uncommitted source')));
+ assert.equal((await req(prep)).status,400,'Preview preparation replay denied');
+ const status={action:'local_npm_status',project_id:project,branch,run_id:prepared.runId};
+ let result=await call(status);assert.equal(result.status,'preview_prepared');assert.equal(result.canApply,false);assert.equal(result.recoveryAvailable,false);
+ const apply={action:'apply',project_id:project,run_id:prepared.runId,worktree:repo,confirmation:'APPLY '+prepared.runId.slice(0,12)};
+ assert.equal((await req(apply)).status,400);fs.writeFileSync(source,committedSource);assert.equal(git('status','--porcelain'),'');
+ result=await call(status);assert.equal(result.status,'preview_prepared');assert.equal(result.canApply,false);
+ assert.equal((await req(apply)).status,400,'Preview remains non-applicable forever after clean');
+ const oldOrdinary={action:'local_npm_plan',project_id:project,branch,scan_id:scanId,selections:[{id:'dependencies:bm-public',target:'1.0.1'}],confirmation:'REVIEW LOCAL NPM'};
+ assert.equal((await req(oldOrdinary)).status,400,'Ordinary old scan cannot become applicable after preview and later clean');
+ assert.equal((await req({action:'local_npm_recover',project_id:project,branch,run_id:prepared.runId,confirmation:'RECOVER '+prepared.runId.slice(0,12)})).status,400);
+ assert.deepEqual(fs.readFileSync(path.join(repo,'package.json')),beforeM);assert.deepEqual(fs.readFileSync(path.join(repo,'package-lock.json')),beforeL);
+ requests=[];report=await call({action:'scan',project_id:project,branch});scanId=report.scanId;
+ assert.equal(report.localNpmAvailability.canPrepare,true);assert.equal(report.localNpmAvailability.previewOnly,false);assert.equal(requests.length,0);
+ console.log('LOCAL_NPM_COMMITTED_PREVIEW_QA_OK actual native temp committed preview, dirty source never runs, config drift/replay and apply after later clean denied; ordinary clean scan restored');
+ }
+ if(dirtyFixture){
+ assert.equal(process.platform,'linux');assert.equal(process.arch,'x64');
+ const source=path.join(repo,'check.js'),originalSource=fs.readFileSync(source),untracked=path.join(repo,'untracked-sentinel.txt');
+ const staged=Buffer.from('// unrelated staged synthetic content\n'),unstaged=Buffer.from("throw Error('uncommitted code must never run');\n"),sentinel=Buffer.from('untracked sentinel\n');
+ fs.writeFileSync(source,staged);git('add','check.js');fs.writeFileSync(source,unstaged);fs.writeFileSync(untracked,sentinel);
+ const sourceIndex=git('show',':check.js');
+ const committedReq={action:'local_npm_committed_scan',project_id:project,branch};
+ fs.writeFileSync(path.join(repo,'package.json'),Buffer.from('{}'));git('add','package.json');fs.writeFileSync(path.join(repo,'package.json'),beforeM);
+ assert.equal((await req(committedReq)).status,400,'Staged package changes block even when working bytes restored');git('reset','HEAD','--','package.json');
+ const originalConfig=fs.readFileSync(path.join(repo,'.npmrc'));fs.appendFileSync(path.join(repo,'.npmrc'),'# changed config\n');
+ assert.equal((await req(committedReq)).status,400);fs.writeFileSync(path.join(repo,'.npmrc'),originalConfig);
+ assert.equal((await req({...committedReq,branch:'other'})).status,400);
+ const indexPath=git('rev-parse','--path-format=absolute','--git-path','index');const indexBefore=fs.readFileSync(indexPath);
+ const reportDirty=await call(committedReq);assert(reportDirty.stored.localNpmPreviewScan&&reportDirty.localNpmAvailability.canPrepareDirtyApply);
+ const dirtyReview={action:'local_npm_versions_review',project_id:project,branch,scan_id:reportDirty.scanId,row_ids:['dependencies:bm-public','dependencies:@bm-private/hidden'],confirmation:'REVIEW COMMITTED NPM DIRTY VERSIONS'};
+ assert.equal((await req({...dirtyReview,confirmation:'REVIEW LOCAL NPM VERSIONS'})).status,400);
+ assert.equal((await req({...dirtyReview,branch:'other'})).status,400);
+ const reviewed=await call(dirtyReview);assert.equal(reviewed.committedDirtyLookup,true);assert.equal(requests.length,0);
+ const dirtyLookup={action:'local_npm_versions',project_id:project,branch,lookup_id:reviewed.lookupId,confirmation:reviewed.confirmation};
+ assert.equal((await req({...dirtyLookup,confirmation:'CHECK LOCAL NPM VERSIONS '+reviewed.lookupId.slice(0,12)})).status,400);
+ fs.writeFileSync(userconfig,'registry='+privateRegistry+'\n');assert.equal((await req(dirtyLookup)).status,400);fs.writeFileSync(userconfig,'registry='+publicRegistry+'\n');assert.equal(requests.length,0);
+ const lookup=await call(dirtyLookup);assert.equal(lookup.committedDirtyLookup,true);assert.equal(lookup.rows.length,2);
+ for(const row of lookup.rows){assert.equal(row.status,'checked');assert.equal(row.recommended,'1.0.1')}
+ const count=requests.length;assert.equal((await req(dirtyLookup)).status,400);assert.equal(requests.length,count);assert.deepEqual(fs.readFileSync(indexPath),indexBefore);assert.deepEqual(fs.readFileSync(source),unstaged);
+ assert.deepEqual(fs.readFileSync(path.join(repo,'package.json')),beforeM);assert.deepEqual(fs.readFileSync(path.join(repo,'package-lock.json')),beforeL);
+ requests=[];console.log('LOCAL_NPM_COMMITTED_DIRTY_LOOKUP_QA_OK actual signed one-use local npm public/private metadata, no preconsent request or user work/index change');
+
+ const draft={action:'local_npm_plan',project_id:project,branch,scan_id:reportDirty.scanId,selections:[{id:'dependencies:bm-public',target:lookup.rows.find(x=>x.id==='dependencies:bm-public').recommended},...(selectPrivate?[{id:'dependencies:@bm-private/hidden',target:lookup.rows.find(x=>x.id==='dependencies:@bm-private/hidden').recommended}]:[])],preview_only:false,allow_unrelated_dirty:true,confirmation:'REVIEW COMMITTED NPM DIRTY APPLY'};
+ assert.equal((await req({...draft,confirmation:'REVIEW LOCAL NPM'})).status,400);assert.equal((await req({...draft,preview_only:true})).status,400);
+ const plan=await call(draft);assert.equal(plan.plan.localNpmAllowUnrelatedDirty,true);assert(!plan.plan.localNpmPreviewOnly);assert.equal(plan.plan.localNpmDirtyPairIdentity.length,2);
+ const approve={action:'approve',project_id:project,plan_id:plan.planId,confirmation:'AUTHORIZE LOCAL NPM DIRTY APPLY '+plan.planId.slice(0,12)};
+ assert.equal((await req({...approve,confirmation:'AUTHORIZE LOCAL NPM '+plan.planId.slice(0,12)})).status,400);
+ const receipt=await call(approve);assert.equal(requests.length,0);assert.deepEqual(fs.readFileSync(indexPath),indexBefore);
+ const prep={action:'prepare',project_id:project,plan_id:plan.planId,receipt_id:receipt.receiptId,confirmation:'RUN LOCAL NPM DIRTY APPLY AND TRUSTED CHECKS '+plan.planId.slice(0,12)};
+ assert.equal((await req({...prep,confirmation:'RUN LOCAL NPM AND TRUSTED CHECKS '+plan.planId.slice(0,12)})).status,400);
+ const prepared=await call(prep);assert.equal(prepared.run.status,'prepared');assert.equal(prepared.run.validation.state,'passed');
+ assert.deepEqual(fs.readFileSync(path.join(repo,'package.json')),beforeM);assert.deepEqual(fs.readFileSync(path.join(repo,'package-lock.json')),beforeL);
+ assert.deepEqual(fs.readFileSync(source),unstaged);assert.deepEqual(fs.readFileSync(untracked),sentinel);assert.deepEqual(fs.readFileSync(indexPath),indexBefore);
+ const status={action:'local_npm_status',project_id:project,branch,run_id:prepared.runId};let view=await call(status);assert.equal(view.status,'prepared');assert.equal(view.canApply,true);assert.equal(view.allowUnrelatedDirty,true);assert.equal(view.previewOnly,false);
+ const apply={action:'apply',project_id:project,run_id:prepared.runId,worktree:repo,confirmation:'APPLY COMMITTED NPM '+prepared.runId.slice(0,12)};
+ assert.equal((await req({...apply,confirmation:'APPLY '+prepared.runId.slice(0,12)})).status,400);
+ const originalInode=path.join(repo,'synthetic-original-package-inode');fs.renameSync(path.join(repo,'package.json'),originalInode);fs.writeFileSync(path.join(repo,'package.json'),beforeM);
+ assert.equal((await call(status)).canApply,false);assert.equal((await req(apply)).status,400);fs.unlinkSync(path.join(repo,'package.json'));fs.renameSync(originalInode,path.join(repo,'package.json'));
+ fs.writeFileSync(path.join(repo,'package.json'),Buffer.from('{}'));view=await call(status);assert.equal(view.canApply,false);assert.equal((await req(apply)).status,400);fs.writeFileSync(path.join(repo,'package.json'),beforeM);
+ const mode=fs.statSync(path.join(repo,'package.json')).mode&0o777;fs.chmodSync(path.join(repo,'package.json'),0o400);assert.equal((await call(status)).canApply,false);assert.equal((await req(apply)).status,400);fs.chmodSync(path.join(repo,'package.json'),mode);
+ fs.writeFileSync(userconfig,'registry='+privateRegistry+'\n');assert.equal((await call(status)).canApply,false);assert.equal((await req(apply)).status,400);fs.writeFileSync(userconfig,'registry='+publicRegistry+'\n');
+ assert.deepEqual(fs.readFileSync(indexPath),indexBefore);assert.equal((await call(status)).canApply,true);
+ const applied=await call(apply);assert.equal(applied.status,'applied_local');
+ assert.equal(JSON.parse(fs.readFileSync(path.join(repo,'package.json'))).dependencies['bm-public'],'1.0.1');
+ assert.equal(JSON.parse(fs.readFileSync(path.join(repo,'package.json'))).dependencies['@bm-private/hidden'],selectPrivate?'1.0.1':'1.0.0');
+ assert.deepEqual(fs.readFileSync(source),unstaged);assert.equal(git('show',':check.js'),sourceIndex);assert.deepEqual(fs.readFileSync(untracked),sentinel);assert.deepEqual(fs.readFileSync(indexPath),indexBefore);assert.equal(fs.statSync(path.join(repo,'package.json')).mode&0o777,mode);
+ assert.equal((await call(status)).status,'applied_local');assert.equal((await req(apply)).status,400);
+ assert.equal((await req(committedReq)).status,400,'Applied package pair differs from committed source and blocks another dirty plan');
+ const afterScan=await call({action:'scan',project_id:project,branch});assert.equal(afterScan.localNpmAvailability.canPrepare,false);assert.equal(afterScan.localNpmAvailability.canPrepareDirtyApply,false);
+ assert.equal((await req({action:'local_npm_recover',project_id:project,branch,run_id:prepared.runId,confirmation:'RECOVER '+prepared.runId.slice(0,12)})).status,400);
+ // Synthetic fixture cleanup only, not product behavior. Restore exact baseline to run ordinary regression separately.
+ fs.writeFileSync(path.join(repo,'package.json'),beforeM);fs.writeFileSync(path.join(repo,'package-lock.json'),beforeL);git('reset','HEAD','--','check.js');fs.writeFileSync(source,originalSource);fs.unlinkSync(untracked);assert.equal(git('status','--porcelain'),'');
+ requests=[];report=await call({action:'scan',project_id:project,branch});scanId=report.scanId;assert.equal(report.localNpmAvailability.canPrepare,true);assert.equal(report.localNpmAvailability.previewOnly,false);
+ console.log('LOCAL_NPM_COMMITTED_DIRTY_APPLY_QA_OK actual signed native dirty apply, unrelated staged/unstaged/untracked and exact Git index bytes preserved; package/config/permissions/replay negative passed');
+ }
  if(checkVersions){
  const lookupReview={action:'local_npm_versions_review',project_id:project,branch,scan_id:scanId,row_ids:['dependencies:bm-public','dependencies:@bm-private/hidden'],confirmation:'REVIEW LOCAL NPM VERSIONS'};
  assert.equal((await req(lookupReview,false)).status,403);

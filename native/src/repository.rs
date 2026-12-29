@@ -54,6 +54,7 @@ fn git_internal(repo: &Path, args: &[&str], accept_no_match: bool) -> Result<Vec
         }
     }
     cmd.env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

@@ -28,7 +28,8 @@ permissions:
   contents: read
 jobs:
   unit:
-    if: github.event_name != 'workflow_dispatch' || !inputs.native_qualification_no_upload || (github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha10-candidate' && !inputs.live_fixture && !inputs.pilot_package && !inputs.universal_package && !inputs.attest_public_universal)
+    # Avoid duplicate staging push builds competing with the one explicit full proof run.
+    if: ${{ !(github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha11-candidate') && (github.event_name != 'workflow_dispatch' || !inputs.native_qualification_no_upload || (github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha11-candidate' && !inputs.live_fixture && !inputs.pilot_package && !inputs.universal_package && !inputs.attest_public_universal)) }}
     strategy:
       fail-fast: false
       matrix:
@@ -39,7 +40,7 @@ jobs:
           - os: windows-latest
             platform: windows-x64
             arch: X64
-          - os: macos-latest
+          - os: macos-15 # Standard free native ARM64; explicit architecture check below
             platform: macos-arm64
             arch: ARM64
           - os: macos-15-intel
@@ -56,9 +57,9 @@ jobs:
           EXPECTED_ARCH: ${{ matrix.arch }}
           ACTUAL_ARCH: ${{ runner.arch }}
         run: python -c "import os,subprocess; assert os.environ['ACTUAL_ARCH']==os.environ['EXPECTED_ARCH']; assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA']"
-      - name: Verify no-upload public staging SHA-1 identity
-        if: (github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha10-candidate') || (github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload)
-        run: python -c "import os,re,subprocess; assert os.environ['GITHUB_REPOSITORY_ID']=='1509762258'; assert os.environ['GITHUB_REF']=='refs/heads/release/alpha10-candidate'; assert subprocess.check_output(['git','rev-parse','--show-object-format'],text=True).strip()=='sha1'; assert re.fullmatch(r'[a-f0-9]{40}',os.environ['GITHUB_SHA']); assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA']"
+      - name: Verify canonical public staging SHA-1 identity
+        if: (github.event_name == 'workflow_dispatch' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha11-candidate') || (github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload)
+        run: python -c "import os,re,subprocess; assert os.environ['GITHUB_REPOSITORY_ID']=='1509762258'; assert os.environ['GITHUB_REF']=='refs/heads/release/alpha11-candidate'; assert subprocess.check_output(['git','rev-parse','--show-object-format'],text=True).strip()=='sha1'; assert re.fullmatch(r'[a-f0-9]{40}',os.environ['GITHUB_SHA']); assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA']"
       - name: Reject unsupported attestation dispatch
         if: github.event_name == 'workflow_dispatch' && inputs.attest_public_universal
         env:
@@ -76,21 +77,21 @@ jobs:
         run: python -B -m unittest discover -s test -p "test_*claude_universal.py" -v
       - name: Universal artifact pipeline structural tests
         run: python -B -m unittest discover -s test -p "test_ci_universal.py" -v
-      # Main pushes and explicit pilot dispatch build artifacts; canonical public staging qualifies only in-run.
+      # Main pushes and explicit pilot dispatch build artifacts; staging runs only by reviewed manual dispatch.
       - name: Build native pilot
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.pilot_package || inputs.universal_package)) || (github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha10-candidate') || (github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload)
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.pilot_package || inputs.universal_package)) || (github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload)
         run: node native/check.mjs --release
       - name: Package and test extracted native pilot
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.pilot_package || inputs.universal_package)) || (github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha10-candidate') || (github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload)
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.pilot_package || inputs.universal_package)) || (github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload)
         run: python scripts/build-pilot.py
       - name: Record exact build source and artifact inventory for universal assembly
         if: github.event_name == 'workflow_dispatch' && !inputs.native_qualification_no_upload && inputs.universal_package
         run: python scripts/ci-universal.py receipt --directory dist/ci-pilot --platform ${{ matrix.platform }} --commit ${{ github.sha }} --run-id ${{ github.run_id }} --attempt ${{ github.run_attempt }} --repository-id ${{ github.repository_id }}
       - name: Record no-upload qualification package digests
-        if: (github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha10-candidate') || (github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload)
+        if: github.event_name == 'workflow_dispatch' && inputs.native_qualification_no_upload
         run: python -c "from pathlib import Path; import hashlib; p=Path('dist/ci-pilot'); files=sorted(p.iterdir()); assert len(files)==4; assert all(f.is_file() for f in files); print('Native package qualification passed (no persisted artifact)'); [print(f.name, f.stat().st_size, hashlib.sha256(f.read_bytes()).hexdigest()) for f in files]"
       - name: Store verified native pilot
-        if: (!inputs.native_qualification_no_upload) && !(github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha10-candidate') && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.pilot_package || inputs.universal_package)))
+        if: (!inputs.native_qualification_no_upload) && !(github.event_name == 'push' && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha11-candidate') && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.pilot_package || inputs.universal_package)))
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: branchmint-pilot-${{ runner.os }}-${{ runner.arch }}-${{ github.run_attempt }}
@@ -179,7 +180,7 @@ jobs:
           create-storage-record: false
 
   integration:
-    if: github.event_name == 'workflow_dispatch' && !inputs.native_qualification_no_upload && inputs.live_fixture && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && (github.ref == 'refs/heads/release/alpha10-candidate' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && !inputs.native_qualification_no_upload && inputs.live_fixture && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && (github.ref == 'refs/heads/release/alpha11-candidate' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -202,9 +203,17 @@ jobs:
           BRANCHMINT_FIXTURE_SELECT_PRIVATE: '1'
           BRANCHMINT_FIXTURE_CONFIG_DRIFT: '1'
           BRANCHMINT_FIXTURE_CHECK_VERSIONS: '1'
-        run: node native/local-npm-portal-smoke.mjs
+          BRANCHMINT_FIXTURE_COMMITTED_PREVIEW: '1'
+          BRANCHMINT_FIXTURE_DIRTY_APPLY: '1'
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/bm-local-npm-preview.log"
+          node native/local-npm-portal-smoke.mjs | tee "$log"
+          grep -F 'LOCAL_NPM_COMMITTED_PREVIEW_QA_OK' "$log"
+          grep -F 'LOCAL_NPM_COMMITTED_DIRTY_LOOKUP_QA_OK' "$log"
+          grep -F 'LOCAL_NPM_COMMITTED_DIRTY_APPLY_QA_OK' "$log"
       - name: Qualify direct local pnpm v9 portal workflow (synthetic public project only)
-        if: github.event_name == 'workflow_dispatch' && inputs.live_fixture && !inputs.native_qualification_no_upload && !inputs.pilot_package && !inputs.attest_public_universal && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha10-candidate' && runner.os == 'Linux' && runner.arch == 'X64'
+        if: github.event_name == 'workflow_dispatch' && inputs.live_fixture && !inputs.native_qualification_no_upload && !inputs.pilot_package && !inputs.attest_public_universal && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha11-candidate' && runner.os == 'Linux' && runner.arch == 'X64'
         env:
           BRANCHMINT_APPROVED_DIRECT_LINUX_PORTAL_TEST: '1'
         run: |
@@ -238,13 +247,13 @@ jobs:
       # Keep this in the existing integration job, after the direct pnpm fixture.
       # Tests must use the new direct native resolver route, not SyntheticCloud routing.
       - name: Qualify direct local Yarn Classic and Bun portal workflows (synthetic public projects only)
-        if: github.event_name == 'workflow_dispatch' && inputs.live_fixture && !inputs.native_qualification_no_upload && !inputs.pilot_package && !inputs.attest_public_universal && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha10-candidate' && runner.os == 'Linux' && runner.arch == 'X64'
+        if: github.event_name == 'workflow_dispatch' && inputs.live_fixture && !inputs.native_qualification_no_upload && !inputs.pilot_package && !inputs.attest_public_universal && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha11-candidate' && runner.os == 'Linux' && runner.arch == 'X64'
         env:
           BRANCHMINT_APPROVED_DIRECT_LINUX_PORTAL_TEST: '1'
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY_ID" = '1509762258'
-          test "$GITHUB_REF" = 'refs/heads/release/alpha10-candidate'
+          test "$GITHUB_REF" = 'refs/heads/release/alpha11-candidate'
           test "$(git rev-parse --show-object-format)" = sha1
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(node --version)" = 'v24.24.0'
@@ -343,13 +352,13 @@ jobs:
           grep -F 'DIRECT_LINUX_YARN_CLASSIC_PRODUCTION_ACTIONS_OK' "$RUNNER_TEMP/bm-qualified-yarn-bun/direct_linux_yarn_classic_production_actions.log"
           grep -F 'DIRECT_LINUX_BUN_PRODUCTION_ACTIONS_OK' "$RUNNER_TEMP/bm-qualified-yarn-bun/direct_linux_bun_production_actions.log"
       - name: Qualify direct local Yarn Berry archive-bound portal workflow (public synthetic project only)
-        if: github.event_name == 'workflow_dispatch' && inputs.live_fixture && !inputs.native_qualification_no_upload && !inputs.pilot_package && !inputs.attest_public_universal && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha10-candidate' && runner.os == 'Linux' && runner.arch == 'X64'
+        if: github.event_name == 'workflow_dispatch' && inputs.live_fixture && !inputs.native_qualification_no_upload && !inputs.pilot_package && !inputs.attest_public_universal && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha11-candidate' && runner.os == 'Linux' && runner.arch == 'X64'
         env:
           BRANCHMINT_APPROVED_DIRECT_LINUX_PORTAL_TEST: '1'
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY_ID" = '1509762258'
-          test "$GITHUB_REF" = 'refs/heads/release/alpha10-candidate'
+          test "$GITHUB_REF" = 'refs/heads/release/alpha11-candidate'
           test "$(git rev-parse --show-object-format)" = sha1
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(node --version)" = 'v24.24.0'

@@ -992,6 +992,7 @@ mod tests {
                     &approval::StoredScan {
                         created_at_ms,
                         report,
+                        local_npm_preview_scan: false,
                     },
                 )
                 .unwrap()

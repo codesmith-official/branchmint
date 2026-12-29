@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "branchmint",
-  "version": "0.1.0-alpha.10",
+  "version": "0.1.0-alpha.11",
   "description": "Local-first branch-aware dependency maintenance, guided setup and human-approved updates.",
   "author": {
     "name": "CodeSmith"
