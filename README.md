@@ -23,7 +23,7 @@
   <a href="#connect-an-ai-assistant">AI integration</a>
 </p>
 
-> **Alpha.7 prerelease (v0.1.0-alpha.7)** — [Install notes and verified release assets](https://github.com/codesmith-official/branchmint/releases/tag/v0.1.0-alpha.7). All four native platform builds, the combined marketplace, and seven live Linux npm framework upgrade scenarios passed CI [#14](https://github.com/codesmith-official/branchmint/actions/runs/52385855028). Windows Claude Code installation and MCP connection passed in an isolated configuration. The release is unsigned; use a disposable test repository first. Actual office Linux/macOS Claude UI and real provider delivery remain separate checks.
+> **Alpha.8 prerelease (v0.1.0-alpha.8)** — [Install notes and verified release assets](https://github.com/codesmith-official/branchmint/releases/tag/v0.1.0-alpha.8). All four native platform builds, the combined marketplace, and seven live Linux npm framework upgrade scenarios plus the explicit local HTTPS registry workflow passed CI [#19 (attempt 2)](https://github.com/codesmith-official/branchmint/actions/runs/52430182073/attempts/2). Windows Claude Code installation and MCP connection passed in an isolated configuration. The release is unsigned; use a disposable test repository first. Actual office Linux/macOS Claude UI and real provider delivery remain separate checks.
 
 **Alpha.7 changes:** corrected Linux systemd WorkingDirectory syntax; the exact stopped legacy BranchMint service can be repaired with explicit Start or Enable, never by replacing a conflicting service. Mixed npm lockfiles now have local blocker details and a strictly independent public leaf draft workflow. Mixed-lock drafts are review-only and cannot be applied by BranchMint; fully public supported root npm upgrades retain the existing approval and validation path. See [mixed npm lockfiles](docs/SOURCE-ALPHA-GUIDE.md#mixed-or-unverified-npm-lockfiles).
 
@@ -50,7 +50,7 @@ Say **"BranchMint help"**, **"Fresh scan"**, **"Last report"**, **"Check history
 
 ### Claude Code marketplace
 
-Install the **Alpha.7 prerelease** from the canonical public marketplace. Claude Code 2.1.275 or newer supports this one command:
+Install the **Alpha.8 prerelease** from the canonical public marketplace. Claude Code 2.1.275 or newer supports this one command:
 
 ```text
 /plugin install branchmint --marketplace codesmith-official/branchmint
@@ -63,9 +63,9 @@ Or use the two-step equivalent:
 /plugin install branchmint@codesmith
 ```
 
-Marketplace registration alone does not install the plugin. The default catalog pins the exact reviewed [Alpha.7 distribution](https://github.com/codesmith-official/branchmint/tree/distribution/claude-v0.1.0-alpha.7) to one immutable Git commit. The combined MCP bundle automatically selects Windows x64, Linux x64, Intel macOS or Apple Silicon macOS; Windows/Linux ARM64 are not supported. No manual MCP settings or separate runtime download are needed.
+Marketplace registration alone does not install the plugin. The default catalog pins the exact reviewed [Alpha.8 distribution](https://github.com/codesmith-official/branchmint/tree/distribution/claude-v0.1.0-alpha.8) to one immutable Git commit. The combined MCP bundle automatically selects Windows x64, Linux x64, Intel macOS or Apple Silicon macOS; Windows/Linux ARM64 are not supported. No manual MCP settings or separate runtime download are needed.
 
-Already using an older BranchMint version? Refresh the CodeSmith marketplace and use Claude Code's plugin update option, or uninstall/reinstall BranchMint if it cannot update. Start a fresh session in a disposable test Git repository and try `/branchmint:branchmint-help` or say "Open BranchMint". Preserve host trust prompts. Git is required for Git projects, and actual npm validation uses trusted project tools. For manual archive verification and offline extraction, see the [prerelease assets](https://github.com/codesmith-official/branchmint/releases/tag/v0.1.0-alpha.7) and [marketplace release workflow](docs/UNIVERSAL-CLAUDE-MARKETPLACE.md).
+Already using an older BranchMint version? Refresh the CodeSmith marketplace and use Claude Code's plugin update option, or uninstall/reinstall BranchMint if it cannot update. Start a fresh session in a disposable test Git repository and try `/branchmint:branchmint-help` or say "Open BranchMint". Preserve host trust prompts. Git is required for Git projects, and actual npm validation uses trusted project tools. For manual archive verification and offline extraction, see the [prerelease assets](https://github.com/codesmith-official/branchmint/releases/tag/v0.1.0-alpha.8) and [marketplace release workflow](docs/UNIVERSAL-CLAUDE-MARKETPLACE.md).
 
 
 <details>
@@ -350,9 +350,9 @@ These are local startup measurements, **not** a full-scan, RAM or network-speed 
 | Windows x64 private pilot ZIP and Desktop MCPB | Checksum, packaged API and SDK validated; unsigned Desktop UI pilot pending |
 | Actual provider connections and sends | Adapter/transport fixtures tested; fresh real-provider verification pending |
 | Cross-platform real startup, actual client installation, signed release bundles | Linux unit syntax verified; Windows Claude Code install and connection passed. Real office Linux/macOS Claude UI, startup activation and signing remain pending. |
-| Alpha.7 distribution | Published unsigned prerelease; four-platform CI + universal artifact verification and Windows Claude Code install passed; no attestation. |
+| Alpha.8 distribution | Published unsigned prerelease; four-platform CI + universal artifact verification and Windows Claude Code install passed; no attestation. |
 
-Alpha.7 passed the actual four-target native package matrix, universal assembly and seven live Linux npm framework upgrades plus a mixed-lock public-leaf draft test. The mixed-lock draft is review-only, and pnpm, Yarn, Bun, Composer and NuGet remain report-only in the public release. These results are not production certification.
+Alpha.8 passed all four native target packages, universal assembly, seven live Linux npm framework upgrades, a mixed-lock public-leaf draft fixture, and the consented local-registry npm version lookup and exact public/private update fixture. The mixed-lock leaf draft remains review-only; the separate local npm workflow can apply verified exact selected updates with explicit approval and trusted checks. pnpm, Yarn, Bun, Composer and NuGet remain report-only in the public release. These results are not production certification.
 
 ## Development
 
@@ -385,6 +385,6 @@ The report can separate the repository-root Node dependencies, tracked nested No
 
 Yarn Classic v1 and supported Berry metadata 4/6/8/10 locks, Bun text lockfile v1 or v2/configVersion 1, and NuGet tracked project lock snapshots now have separate read-only reporting. Yarn/Bun require individually reviewed exact package names for public npm metadata, separately per manager; NuGet requires exact lowercase package IDs for the listed stable public catalog, which cannot prove actual source feed or compatibility. No Yarn/Bun/NuGet approval, upgrade, restore, install, automatic schedule or notification payload. Binary bun.lockb, unsupported/shared workspace or custom registry, complex constraints and unresolved locks stay unknown. See [Yarn/Bun limits](docs/YARN-BUN-REPORT-DESIGN.md) and [NuGet limits](docs/NUGET-REPORTS.md). More ecosystems remain planned, not supported by this implementation.
 
-## Alpha.8 release candidate: local npm registry workflow
+## Alpha.8: local npm registry workflow
 
-This source candidate is not the currently published Alpha.7 marketplace release. It adds explicit, review-bound native npm version discovery and selected exact-version updates using supported local HTTPS registry/token configuration. It does not perform scheduled private lookups or automatically apply changes. See [Local npm registry workflow and limits](docs/LOCAL-NPM-REGISTRY.md) for setup, credential handling, exact diff, trusted checks and recovery. Additional package managers remain report-only in the production plugin.
+Alpha.8 adds explicit, review-bound native npm version discovery and selected exact-version updates using supported local HTTPS registry/token configuration. It does not perform scheduled private lookups or automatically apply changes. See [Local npm registry workflow and limits](docs/LOCAL-NPM-REGISTRY.md) for setup, credential handling, exact diff, trusted checks and recovery. Additional package managers remain report-only in the production plugin.
