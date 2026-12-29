@@ -226,6 +226,91 @@ impl BerryBundle {
         }
         Ok(())
     }
+
+    /// Only the approved direct fixture can bind newly produced Yarn cache ZIPs
+    /// to independently acquired exact public source tarballs.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn live_phase(
+        sources: &crate::registry::BerrySourceArchives,
+        cwd: &Path,
+        manifest: &[u8],
+        lock: &[u8],
+        keys: &[(&str, &str)],
+    ) -> Result<Self> {
+        let cache = cwd.join(".yarn/cache");
+        if dunce::canonicalize(&cache)? != cache {
+            return Err("Redirected Berry fixture cache".into());
+        }
+        let mut b = Self {
+            metadata: BTreeMap::new(),
+            archives: BTreeMap::new(),
+        };
+        for (name, version) in keys {
+            let key = (name.to_string(), version.to_string());
+            let source = sources
+                .get(&key)
+                .ok_or("Missing independent exact Berry source")?;
+            let prefix = format!("{name}-npm-{version}-");
+            let mut candidate = None;
+            for item in fs::read_dir(&cache)? {
+                let item = item?;
+                let file = item.file_name();
+                let file = file.to_str().ok_or("Invalid Berry cache filename")?;
+                if !file.starts_with(&prefix) {
+                    continue;
+                }
+                let meta = fs::symlink_metadata(item.path())?;
+                if candidate.is_some()
+                    || !meta.is_file()
+                    || meta.file_type().is_symlink()
+                    || meta.len() > RAW_LIMIT as u64
+                    || dunce::canonicalize(item.path())? != item.path()
+                {
+                    return Err("Unsafe or ambiguous Berry live cache ZIP".into());
+                }
+                let bytes = fs::read(item.path())?;
+                if bytes.len() > RAW_LIMIT {
+                    return Err("Oversized Berry live cache ZIP".into());
+                }
+                candidate = Some(RawArchive {
+                    file: file.into(),
+                    tar: source.tarball().to_vec(),
+                    zip: bytes,
+                });
+            }
+            let archive = candidate.ok_or("Missing actual Berry cache ZIP")?;
+            if b.metadata
+                .insert(key.clone(), source.proof().clone())
+                .is_some()
+                || b.archives.insert(key, archive).is_some()
+            {
+                return Err("Duplicate live Berry source identity".into());
+            }
+        }
+        b.verify_internal()?;
+        b.verify_cache(cwd, manifest, lock)?;
+        Ok(b)
+    }
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn combine_live(mut self, other: Self) -> Result<Self> {
+        for (key, archive) in other.archives {
+            let proof = other.metadata.get(&key).ok_or("Missing live Berry proof")?;
+            if let Some(old) = self.archives.get(&key) {
+                if old.file != archive.file
+                    || old.tar != archive.tar
+                    || old.zip != archive.zip
+                    || self.metadata.get(&key) != Some(proof)
+                {
+                    return Err("Unselected Berry archive evidence changed".into());
+                }
+            } else {
+                self.metadata.insert(key.clone(), proof.clone());
+                self.archives.insert(key, archive);
+            }
+        }
+        self.verify_internal()?;
+        Ok(self)
+    }
     #[cfg(test)]
     pub(super) fn captured(root: &Path, catalog: &crate::upgrade_pnpm::Catalog) -> Result<Self> {
         let mut b = Self {

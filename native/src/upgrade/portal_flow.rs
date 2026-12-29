@@ -1,4 +1,4 @@
-//! Local authenticated portal orchestration. All production adapter gates remain disabled.
+//! Local authenticated portal orchestration. Linux x64 root pnpm v9 only is production-qualified.
 //! No MCP/CLI routes call these functions. A consumed request is never retried.
 use super::{Adapter, intent, runner, transaction};
 use crate::{
@@ -44,6 +44,19 @@ impl Policy {
             adapter,
             Adapter::PnpmV9 | Adapter::YarnClassic | Adapter::BunText
         );
+        #[cfg(test)]
+        if matches!(self, Self::Fixture)
+            && adapter == Adapter::YarnBerry
+            && cfg!(target_os = "linux")
+            && std::env::var("BRANCHMINT_APPROVED_SYNTHETIC_CLOUD_TEST").as_deref() == Ok("1")
+        {
+            return true;
+        }
+        #[cfg(all(test, target_os = "linux"))]
+        if matches!(self, Self::LinuxCandidate) && adapter == Adapter::YarnBerry {
+            return std::env::var("BRANCHMINT_APPROVED_DIRECT_LINUX_PORTAL_TEST").as_deref()
+                == Ok("1");
+        }
         known
             && match self {
                 Self::Production => {
@@ -60,7 +73,10 @@ impl Policy {
                 #[cfg(test)]
                 Self::Fixture => true,
                 #[cfg(all(test, target_os = "linux"))]
-                Self::LinuxCandidate => adapter == Adapter::PnpmV9,
+                Self::LinuxCandidate => matches!(
+                    adapter,
+                    Adapter::PnpmV9 | Adapter::YarnClassic | Adapter::BunText
+                ),
             }
     }
     fn runtime(self, identity: &runner::RuntimeIdentity) -> Result<()> {
@@ -76,6 +92,8 @@ impl Policy {
             Adapter::PnpmV9 => "9.15.9",
             Adapter::YarnClassic => "1.22.22",
             Adapter::BunText => "1.5.0",
+            #[cfg(test)]
+            Adapter::YarnBerry if matches!(self, Self::Fixture) => "4.19.0",
             _ => return Err("Unqualified manager".into()),
         };
         if matches!(self, Self::Production)
@@ -99,17 +117,32 @@ impl Policy {
         // Runtime::discover/identity already resolve the local regular paths,
         // reject nested/remote mounts and hash the exact imported bundle.
         // This is explicit user local trust, not publisher certification.
-        if !self.allowed(identity.adapter)
-            || identity.adapter != Adapter::PnpmV9
-            || !crate::npm::stable(&identity.expected_version)
-                .is_some_and(|v| v.major == 9 && v.to_string() == identity.expected_version)
-            || identity.entry.is_none()
-            || identity.entry_sha256.is_none()
-            || identity.bundle_root.is_none()
-            || identity.bundle_sha256.is_none()
-            || identity.bundle_files == 0
-        {
-            return Err("Unsupported local pnpm v9 runtime; exact installed package and local bundle required".into());
+        let identity_complete = if identity.adapter == Adapter::BunText {
+            identity.entry.is_none()
+                && identity.entry_sha256.is_none()
+                && identity.bundle_root.is_none()
+                && identity.bundle_sha256.is_none()
+                && identity.bundle_files == 0
+        } else {
+            identity.entry.is_some()
+                && identity.entry_sha256.is_some()
+                && identity.bundle_root.is_some()
+                && identity.bundle_sha256.is_some()
+                && identity.bundle_files > 0
+        };
+        let version_supported = match identity.adapter {
+            Adapter::PnpmV9 => crate::npm::stable(&identity.expected_version)
+                .is_some_and(|v| v.major == 9 && v.to_string() == identity.expected_version),
+            Adapter::YarnClassic => identity.expected_version == "1.22.22",
+            Adapter::BunText => identity.expected_version == "1.5.0",
+            #[cfg(all(test, target_os = "linux"))]
+            Adapter::YarnBerry if matches!(self, Self::LinuxCandidate) => {
+                identity.expected_version == "4.19.0"
+            }
+            _ => false,
+        };
+        if !self.allowed(identity.adapter) || !version_supported || !identity_complete {
+            return Err("Unsupported exact local manager runtime; locally reviewed executable and applicable bundle required".into());
         }
         Ok(())
     }
@@ -311,7 +344,10 @@ fn current_intent(
     let signed: intent::Intent = store.get(state::UPGRADE_INTENTS, id)?;
     scope(&signed.project, &signed.scope.branch, project_id, branch)?;
     if !policy.allowed(signed.target.adapter) {
-        return Err("This manager is report-only until exact Windows qualification passes".into());
+        return Err(
+            "This manager is report-only on this platform until runtime qualification passes"
+                .into(),
+        );
     }
     let p = intent::fresh(store, id, true)?;
     if p != signed {
@@ -765,7 +801,7 @@ pub(super) fn capabilities(
 mod tests {
     use super::*;
     #[test]
-    fn gate_is_closed_and_unknown_versions_never_qualified() {
+    fn gate_is_linux_pnpm_only_and_unknown_versions_never_qualified() {
         for adapter in [
             Adapter::PnpmV9,
             Adapter::YarnClassic,
@@ -773,10 +809,18 @@ mod tests {
             Adapter::YarnBerry,
             Adapter::ComposerRoot,
         ] {
-            assert!(!Policy::Production.allowed(adapter));
+            assert_eq!(
+                Policy::Production.allowed(adapter),
+                cfg!(all(target_os = "linux", target_arch = "x86_64"))
+                    && adapter == Adapter::PnpmV9
+            );
         }
         assert!(Policy::Fixture.allowed(Adapter::PnpmV9));
-        assert!(!Policy::Fixture.allowed(Adapter::YarnBerry));
+        assert_eq!(
+            Policy::Fixture.allowed(Adapter::YarnBerry),
+            cfg!(target_os = "linux")
+                && std::env::var("BRANCHMINT_APPROVED_SYNTHETIC_CLOUD_TEST").as_deref() == Ok("1")
+        );
         assert!(prefix("invalid").is_err());
     }
     #[test]
@@ -803,7 +847,45 @@ mod tests {
         identity.expected_version = "9.15.9".into();
         identity.bundle_sha256 = None;
         assert!(Policy::LinuxCandidate.runtime(&identity).is_err());
-        assert!(!Policy::Production.allowed(Adapter::PnpmV9));
+        assert_eq!(
+            Policy::Production.allowed(Adapter::PnpmV9),
+            cfg!(target_arch = "x86_64")
+        );
+        assert!(Policy::Production.runtime(&identity).is_err());
+    }
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn linux_candidate_yarn_bun_require_exact_pin_and_bundle_shape() {
+        let mut id = runner::RuntimeIdentity {
+            adapter: Adapter::YarnClassic,
+            expected_version: "1.22.22".into(),
+            executable: "/fixture/node".into(),
+            executable_sha256: "a".repeat(64),
+            entry: Some("/fixture/yarn/bin/yarn.js".into()),
+            entry_sha256: Some("b".repeat(64)),
+            bundle_root: Some("/fixture/yarn".into()),
+            bundle_sha256: Some("c".repeat(64)),
+            bundle_files: 1,
+        };
+        assert!(Policy::LinuxCandidate.runtime(&id).is_ok());
+        id.expected_version = "1.22.21".into();
+        assert!(Policy::LinuxCandidate.runtime(&id).is_err());
+        id.expected_version = "1.22.22".into();
+        id.bundle_sha256 = None;
+        assert!(Policy::LinuxCandidate.runtime(&id).is_err());
+        id.adapter = Adapter::BunText;
+        id.expected_version = "1.5.0".into();
+        assert!(Policy::LinuxCandidate.runtime(&id).is_err());
+        id.executable = "/fixture/bun".into();
+        id.entry = None;
+        id.entry_sha256 = None;
+        id.bundle_root = None;
+        id.bundle_files = 0;
+        assert!(Policy::LinuxCandidate.runtime(&id).is_ok());
+        id.expected_version = "1.5.1".into();
+        assert!(Policy::LinuxCandidate.runtime(&id).is_err());
+        assert!(!Policy::Production.allowed(Adapter::YarnClassic));
+        assert!(!Policy::Production.allowed(Adapter::BunText));
     }
     #[test]
     fn named_intent_index_is_single_use_and_durable() {
@@ -988,6 +1070,22 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "explicit owner-approved Linux public Berry archive-bound synthetic portal qualification only"]
+    #[cfg(target_os = "linux")]
+    fn actual_linux_yarn_berry_local_portal_exact_selected_flow() {
+        assert_eq!(
+            std::env::var("BRANCHMINT_APPROVED_SYNTHETIC_CLOUD_TEST").as_deref(),
+            Ok("1")
+        );
+        actual_local_portal_exact_selected_flow(
+            &[(Adapter::YarnBerry, "yarn-berry", "yarn.lock")],
+            runner::resolve_cloud_berry_portal_fixture,
+            false,
+            Policy::Fixture,
+        );
+    }
+
+    #[test]
     #[ignore = "explicit owner-approved Linux public pnpm synthetic portal indexed recovery only"]
     #[cfg(target_os = "linux")]
     fn actual_linux_pnpm_indexed_portal_recovery() {
@@ -1015,10 +1113,57 @@ mod tests {
             &[(Adapter::PnpmV9, "pnpm9", "pnpm-lock.yaml")],
             runner::resolve_installed,
             false,
+            Policy::Production,
+        );
+    }
+
+    #[test]
+    #[ignore = "explicit direct public Linux Yarn Classic runtime and portal qualification; no synthetic routing"]
+    #[cfg(target_os = "linux")]
+    fn actual_linux_yarn_classic_direct_local_portal_exact_selected_flow() {
+        assert_eq!(
+            std::env::var("BRANCHMINT_APPROVED_DIRECT_LINUX_PORTAL_TEST").as_deref(),
+            Ok("1")
+        );
+        actual_local_portal_exact_selected_flow(
+            &[(Adapter::YarnClassic, "yarn-classic", "yarn.lock")],
+            runner::resolve_installed,
+            false,
+            Policy::LinuxCandidate,
+        );
+    }
+    #[test]
+    #[ignore = "explicit direct public Linux Bun runtime and portal qualification; no synthetic routing"]
+    #[cfg(target_os = "linux")]
+    fn actual_linux_bun_direct_local_portal_exact_selected_flow() {
+        assert_eq!(
+            std::env::var("BRANCHMINT_APPROVED_DIRECT_LINUX_PORTAL_TEST").as_deref(),
+            Ok("1")
+        );
+        actual_local_portal_exact_selected_flow(
+            &[(Adapter::BunText, "bun", "bun.lock")],
+            runner::resolve_installed,
+            false,
             Policy::LinuxCandidate,
         );
     }
 
+    #[test]
+    #[ignore = "explicit direct public Linux Berry archive-bound runtime and portal qualification"]
+    #[cfg(target_os = "linux")]
+    fn actual_linux_yarn_berry_direct_local_portal_exact_selected_flow() {
+        assert_eq!(
+            std::env::var("BRANCHMINT_APPROVED_DIRECT_LINUX_PORTAL_TEST").as_deref(),
+            Ok("1")
+        );
+        assert!(!Policy::Production.allowed(Adapter::YarnBerry));
+        actual_local_portal_exact_selected_flow(
+            &[(Adapter::YarnBerry, "yarn-berry", "yarn.lock")],
+            runner::resolve_direct_berry_portal_fixture,
+            false,
+            Policy::LinuxCandidate,
+        );
+    }
     #[cfg(any(windows, target_os = "linux"))]
     fn actual_local_portal_exact_selected_flow(
         adapters: &[(Adapter, &str, &str)],
@@ -1071,7 +1216,10 @@ mod tests {
                     vec![]
                 },
                 public_composer_packages: vec![],
-                public_yarn_packages: if adapter == Adapter::YarnClassic {
+                public_yarn_packages: if matches!(
+                    adapter,
+                    Adapter::YarnClassic | Adapter::YarnBerry
+                ) {
                     names.clone()
                 } else {
                     vec![]
@@ -1116,7 +1264,7 @@ mod tests {
                     },
                     composer: composer::Lookup::None,
                     nested: Lookup::None,
-                    yarn: if adapter == Adapter::YarnClassic {
+                    yarn: if matches!(adapter, Adapter::YarnClassic | Adapter::YarnBerry) {
                         lookup()
                     } else {
                         Lookup::None
@@ -1133,7 +1281,10 @@ mod tests {
             report.project = Some(binding);
             let (scan_id, _) = approval::store_report(&store, report.clone()).unwrap();
             let eligibility = report_scope(&store, &scan_id, &report, true).unwrap();
-            assert_eq!(eligibility["eligible"], false);
+            assert_eq!(
+                eligibility["eligible"],
+                json!(Policy::Production.allowed(adapter))
+            );
             assert_eq!(eligibility["adapter"], json!(adapter));
             assert_eq!(eligibility["scanId"], scan_id);
             assert_eq!(eligibility["branch"], "main");
@@ -1183,9 +1334,15 @@ mod tests {
             let never = |_: &Store, _: &str| -> Result<runner::ResolvedCandidate> {
                 panic!("rejected request reached resolver")
             };
-            assert!(
-                prepare_with(&store, req(&id, &fingerprint), Policy::Production, never).is_err()
-            );
+            if !Policy::Production.allowed(adapter) {
+                assert!(
+                    prepare_with(&store, req(&id, &fingerprint), Policy::Production, never)
+                        .is_err()
+                );
+            }
+            let mut rejected = req(&id, &fingerprint);
+            rejected.confirmation.clear();
+            assert!(prepare_with(&store, rejected, Policy::Production, never).is_err());
             assert!(intent_status(&store, "wrong", "main", &id).is_err());
             let mut wrong = req(&id, &fingerprint);
             wrong.branch = "other".into();

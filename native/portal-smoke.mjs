@@ -50,7 +50,8 @@ try {
 
  const readiness=await call({action:'upgrade_readiness'});
  assert.equal(readiness.npm.state,'approval_available');
- for(const name of ['pnpm','yarn','bun','composer','nuget'])assert.notEqual(readiness[name].state,'approval_available');
+ assert.equal(readiness.pnpm.state==='approval_available',process.platform==='linux'&&process.arch==='x64');
+ for(const name of ['yarn','bun','composer','nuget'])assert.notEqual(readiness[name].state,'approval_available');
  assert.equal((await req({action:'upgrade_readiness'},false)).status,403);
  assert.equal((await req({action:'upgrade_runtime_preview',project_id:'fixture',intent_id:'missing'})).status,422);
  assert.equal((await req({action:'upgrade_runtime_preview',project_id:'fixture',branch:'main',intent_id:'missing'})).status,400);

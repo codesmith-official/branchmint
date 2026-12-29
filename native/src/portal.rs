@@ -1333,12 +1333,88 @@ pub async fn start_chat(store: Store, assets: &Path) -> Result<ChatPortal> {
 mod tests {
     use super::*;
     #[test]
-    fn alternate_portal_contract_defaults_closed() {
+    #[ignore = "explicit owner-approved direct public Linux pnpm production action qualification"]
+    #[cfg(target_os = "linux")]
+    fn direct_linux_pnpm_production_actions() {
+        assert_eq!(
+            std::env::var("BRANCHMINT_APPROVED_DIRECT_LINUX_PORTAL_TEST").as_deref(),
+            Ok("1")
+        );
+        use crate::{project, repository, upgrade::Adapter};
+        use std::{fs, path::Path};
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        fs::create_dir(&repo).unwrap();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/runtime-node-2026-12-24/pnpm9");
+        let manifest = fs::read(fixtures.join("before-manifest.json")).unwrap();
+        let lock = fs::read(fixtures.join("before-pnpm-lock.yaml")).unwrap();
+        fs::write(repo.join("package.json"), &manifest).unwrap();
+        fs::write(repo.join("pnpm-lock.yaml"), &lock).unwrap();
+        for args in [
+            &["init", "-b", "main"][..],
+            &["config", "user.name", "Synthetic"],
+            &["config", "user.email", "fixture@example.invalid"],
+            &["add", "package.json", "pnpm-lock.yaml"],
+            &["commit", "-m", "approved exact public fixture"],
+        ] {
+            repository::git(&repo, args).unwrap();
+        }
+        let store = Store::new(&tmp.path().join("state")).unwrap();
+        let profile: project::Input = serde_json::from_value(json!({"id":"synthetic","name":"Synthetic","repo":repo,"defaultBranch":"main","branches":["main"],"publicNpm":true,"allowedScopes":["is-number","escape-string-regexp"]})).unwrap();
+        project::save(&store, profile, false, "REGISTER PROJECT synthetic").unwrap();
+        let (scan_id, report) = project::scan_project(&store, "synthetic", Some("main")).unwrap();
+        assert!(
+            crate::upgrade::portal_flow::report_scope(&store, &scan_id, &report.report, true)
+                .unwrap()["eligible"]
+                == true
+        );
+        let call = |request: Value| perform(&store, serde_json::from_value(request).unwrap());
+        let draft = json!({"action":"upgrade_draft","project_id":"synthetic","branch":"main","scan_id":scan_id,"adapter":Adapter::PnpmV9,"selections":[{"id":"dependencies:is-number","target":"7.0.0"}]});
+        let intent = call(draft.clone()).unwrap();
+        assert!(call(draft).is_err());
+        let id = intent["intentId"].as_str().unwrap();
+        let runtime = call(json!({"action":"upgrade_runtime_preview","project_id":"synthetic","branch":"main","intent_id":id})).unwrap();
+        let fingerprint = runtime["fingerprint"].as_str().unwrap();
+        let prepare = json!({"action":"upgrade_prepare","project_id":"synthetic","branch":"main","intent_id":id,"confirmation":format!("PREPARE UPGRADES {}",&id[..12]),"runtime_fingerprint":fingerprint,"runtime_confirmation":format!("TRUST RUNTIME {}",&fingerprint[..12]),"trusted_checks_confirmation":format!("RUN TRUSTED CHECKS {}",&id[..12])});
+        let view = call(prepare.clone()).unwrap();
+        assert_eq!(view["status"], "validated");
+        assert!(call(prepare).is_err());
+        let cid = view["candidateId"].as_str().unwrap();
+        let validation = view["validationId"].as_str().unwrap();
+        let approved=call(json!({"action":"upgrade_candidate_approve","project_id":"synthetic","branch":"main","candidate_id":cid,"confirmation":format!("APPROVE CANDIDATE {}",&validation[..12])})).unwrap();
+        let receipt = approved["receiptId"].as_str().unwrap();
+        assert_eq!(fs::read(repo.join("package.json")).unwrap(), manifest);
+        assert_eq!(fs::read(repo.join("pnpm-lock.yaml")).unwrap(), lock);
+        let apply = json!({"action":"upgrade_apply","project_id":"synthetic","branch":"main","candidate_id":cid,"receipt_id":receipt,"confirmation":format!("APPLY CANDIDATE {}",&receipt[..12])});
+        assert_eq!(call(apply.clone()).unwrap()["status"], "applied_local");
+        assert!(call(apply).is_err());
+        assert_eq!(
+            crate::upgrade_pnpm::strict_json(&fs::read(repo.join("package.json")).unwrap())
+                .unwrap(),
+            crate::upgrade_pnpm::strict_json(
+                &fs::read(fixtures.join("after-manifest.json")).unwrap()
+            )
+            .unwrap()
+        );
+        assert_eq!(
+            fs::read(repo.join("pnpm-lock.yaml")).unwrap(),
+            fs::read(fixtures.join("after-pnpm-lock.yaml")).unwrap()
+        );
+        assert_eq!(call(json!({"action":"upgrade_operation_status","project_id":"synthetic","branch":"main"})).unwrap()["status"],"terminal");
+        println!("DIRECT_LINUX_PNPM_PRODUCTION_ACTIONS_OK");
+    }
+    #[test]
+    fn alternate_portal_contract_platform_scoped() {
         let d = tempfile::tempdir().unwrap();
         let store = Store::new(&d.path().join("state")).unwrap();
         let readiness = perform(&store, Action::UpgradeReadiness).unwrap();
         assert_eq!(readiness["npm"]["state"], "approval_available");
-        for name in ["pnpm", "yarn", "bun", "composer", "nuget"] {
+        assert_eq!(
+            readiness["pnpm"]["state"] == "approval_available",
+            cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        );
+        for name in ["yarn", "bun", "composer", "nuget"] {
             assert_ne!(readiness[name]["state"], "approval_available");
         }
         for adapter in [
@@ -1359,7 +1435,13 @@ mod tests {
                 },
             )
             .unwrap_err();
-            assert!(e.to_string().contains("until runtime qualification passes"));
+            if cfg!(all(target_os = "linux", target_arch = "x86_64"))
+                && adapter == crate::upgrade::Adapter::PnpmV9
+            {
+                assert!(!e.to_string().contains("until runtime qualification passes"));
+            } else {
+                assert!(e.to_string().contains("until runtime qualification passes"));
+            }
         }
         assert!(
             perform(

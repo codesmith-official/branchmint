@@ -292,7 +292,7 @@ Your host LLM interprets the wording; Rust validates the exact path and branch, 
 |---|---|
 | Git | Local repositories, regardless of remote: GitHub, Bitbucket, GitLab or no remote |
 | npm | Root package.json and npm lockfile v2/v3; eligible direct public dependencies, devDependencies and optionalDependencies with verified provenance may be approved. Overrides, peers, unsupported or ambiguous specs remain report-only. |
-| pnpm | Lockfile v9 reports; upgrade execution remains qualification-pending. |
+| pnpm | Root lockfile v9 reports; Linux x64 candidate supports approval-bound exact selected upgrades with an installed local pnpm v9 and exact committed packageManager pin. Windows/macOS and other lock versions remain report-only. |
 | Composer | Tracked PHP/Composer manifests and locks report separately; no production upgrade execution. |
 | Yarn | Classic v1 and supported Berry metadata 4/6/8/10 reports; upgrade execution remains qualification-pending. |
 | Bun | Supported text lock v1/v2 reports; upgrade execution remains qualification-pending; binary locks unsupported. |
@@ -391,4 +391,4 @@ Alpha.8 adds explicit, review-bound native npm version discovery and selected ex
 
 ## Development qualification (not released)
 
-The staged source includes dormant exact local-runtime and branch-operation review for additional package managers. Production upgrade availability remains unchanged from Alpha.8 while Linux direct pnpm qualification is tested. The synthetic fixtures do not activate an adapter or certify arbitrary runtime publishers.
+This unreleased candidate enables only Linux x64 root pnpm v9 after direct public registry qualification on pnpm 9.15.9. Windows/macOS pnpm, Yarn, Bun, Composer and NuGet remain report-only. Review an exact installed local runtime and bundle, exact packageManager pin and fresh clean root report; selected packages use native pnpm update, with independent source/lock verification, frozen baseline/candidate checks, explicit apply approval and durable recovery. A runtime identity hash is not publisher certification. Private/custom registries, workspaces and unsupported locks are not enabled in this lane. Exact direct requalification and release acceptance are required before publication.
