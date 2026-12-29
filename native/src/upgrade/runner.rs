@@ -940,8 +940,6 @@ enum ResolveRouting {
         proxy: Option<String>,
         ca: Option<PathBuf>,
     },
-    #[cfg(all(test, target_os = "linux"))]
-    DirectBerryFixture,
     #[cfg(test)]
     SyntheticBerry {
         bundle: super::berry::BerryBundle,
@@ -953,10 +951,6 @@ impl ResolveRouting {
     fn proofs(&self, plan: &Intent) -> Result<OwnedProofs> {
         match self {
             Self::Direct => OwnedProofs::authenticated_direct_only(plan),
-            #[cfg(all(test, target_os = "linux"))]
-            Self::DirectBerryFixture => {
-                Err("Direct Berry fixture proof requires actual native cache acquisition".into())
-            }
             #[cfg(test)]
             Self::SyntheticBerry { bundle, .. } => {
                 if !cfg!(target_os = "linux")
@@ -1036,8 +1030,6 @@ impl ResolveRouting {
     fn add_test_env(&self, _env: &mut BTreeMap<OsString, OsString>) -> Result<()> {
         match self {
             Self::Direct => Ok(()),
-            #[cfg(all(test, target_os = "linux"))]
-            Self::DirectBerryFixture => Ok(()),
             #[cfg(test)]
             Self::SyntheticComposer { .. } => Ok(()),
             #[cfg(test)]
@@ -1460,60 +1452,28 @@ pub(super) fn resolve_cloud_berry_portal_fixture(
     resolve_with(store, prepare_receipt_id, &routing)
 }
 
-/// Test-only actual direct public source acquisition, without captured archive
-/// evidence or fixture proxy transport. Normal direct Berry remains blocked.
-#[cfg(all(test, target_os = "linux"))]
-pub(super) fn resolve_direct_berry_portal_fixture(
-    store: &Store,
-    prepare_receipt_id: &str,
-) -> Result<ResolvedCandidate> {
-    if env::var("BRANCHMINT_APPROVED_DIRECT_LINUX_PORTAL_TEST").as_deref() != Ok("1") {
-        return Err("Explicit approved direct Berry fixture required".into());
-    }
-    resolve_with(
-        store,
-        prepare_receipt_id,
-        &ResolveRouting::DirectBerryFixture,
-    )
-}
-#[cfg(all(test, target_os = "linux"))]
-fn direct_berry_scope(plan: &Intent, m: &[u8], l: &[u8]) -> Result<Vec<(String, String)>> {
-    let exact = [
-        ("escape-string-regexp", "4.0.0"),
-        ("is-number", "6.0.0"),
-        ("is-number", "7.0.0"),
-    ];
-    let versions = exact
-        .iter()
-        .map(|(n, v)| (n.to_string(), v.to_string()))
-        .collect::<Vec<_>>();
-    let allowed = versions
-        .iter()
-        .cloned()
-        .collect::<std::collections::BTreeSet<_>>();
-    let actual = plan
+/// Exact consumed public consent must cover every original and target direct
+/// leaf; structural scope is checked before runtime invocation or network.
+type BerryKeys = std::collections::BTreeSet<(String, String)>;
+type DirectBerryScope = (BerryKeys, BerryKeys, Vec<(String, String)>);
+fn direct_berry_scope(plan: &Intent, m: &[u8], l: &[u8]) -> Result<DirectBerryScope> {
+    let (before, after) = alt::berry_resolver_scope(m, l, &plan.changes)?;
+    let union = before.union(&after).cloned().collect::<BerryKeys>();
+    let signed = plan
         .public_versions
         .iter()
         .map(|v| (v.name.clone(), v.version.clone()))
-        .collect::<std::collections::BTreeSet<_>>();
-    if env::var("BRANCHMINT_APPROVED_DIRECT_LINUX_PORTAL_TEST").as_deref() != Ok("1")
-        || plan.target.adapter != Adapter::YarnBerry
-        || plan.public_versions.len() != 3
-        || actual != allowed
-        || plan.changes.len() != 1
-        || plan.changes[0].name != "is-number"
-        || plan.changes[0].from != "6.0.0"
-        || plan.changes[0].target != "7.0.0"
-        || m != include_bytes!(
-            "../../tests/fixtures/runtime-node-2026-12-24/yarn-berry/before-manifest.json"
-        )
-        || l != include_bytes!(
-            "../../tests/fixtures/runtime-node-2026-12-24/yarn-berry/before-yarn.lock"
-        )
+        .collect::<BerryKeys>();
+    if plan.target.adapter != Adapter::YarnBerry
+        || plan.public_versions.len() != union.len()
+        || signed != union
     {
-        return Err("Exact previously approved direct Berry fixture required".into());
+        return Err(
+            "Berry signed exact public version scope differs from direct source/target union"
+                .into(),
+        );
     }
-    Ok(versions)
+    Ok((before, after, union.into_iter().collect()))
 }
 /// Test-only application interruption using the exact persisted real candidate.
 #[cfg(all(test, target_os = "linux"))]
@@ -1544,15 +1504,32 @@ fn resolve_with(
 ) -> Result<ResolvedCandidate> {
     let consumed = intent::consume_prepare(store, prepare_receipt_id)?;
     let plan = &consumed.intent;
-    if plan.target.adapter == Adapter::YarnBerry && matches!(routing, ResolveRouting::Direct) {
-        return Err(
-            "Production Berry source archive retrieval remains unqualified; report-only".into(),
-        );
-    }
     let (scope, m, l) = snapshot(&plan.scope.repo, &plan.scope.branch, &plan.target)?;
     if scope != plan.scope || pair(&m, &l) != plan.source {
         return Err("Prepared source changed".into());
     }
+    let berry_scope = if plan.target.adapter == Adapter::YarnBerry
+        && matches!(routing, ResolveRouting::Direct)
+    {
+        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            return Err("Direct Berry native route remains unsupported on this platform".into());
+        }
+        // Source-controlled release gate also holds at the resolver boundary.
+        // Only the explicitly requested test binary can qualify the dormant route.
+        if !super::adapter_enabled(Adapter::YarnBerry) {
+            #[cfg(not(test))]
+            return Err(
+                "Direct Berry remains report-only until production qualification passes".into(),
+            );
+            #[cfg(test)]
+            if env::var("BRANCHMINT_APPROVED_DIRECT_LINUX_PORTAL_TEST").as_deref() != Ok("1") {
+                return Err("Explicit direct Berry qualification required".into());
+            }
+        }
+        Some(direct_berry_scope(plan, &m, &l)?)
+    } else {
+        None
+    };
     // Reject missing or stale local executable trust before any version
     // invocation, package-manager execution or external registry lookup.
     let trust = consumed.receipt.runtime_identity.as_ref().ok_or(
@@ -1584,23 +1561,13 @@ fn resolve_with(
     if runtime.fingerprint()? != fingerprint {
         return Err("Installed runtime changed during version check".into());
     }
-    #[cfg(all(test, target_os = "linux"))]
-    let direct_berry = matches!(routing, ResolveRouting::DirectBerryFixture);
-    #[cfg(not(all(test, target_os = "linux")))]
-    let direct_berry = false;
-    #[cfg(all(test, target_os = "linux"))]
-    let mut live_baseline = None;
-    #[cfg(all(test, target_os = "linux"))]
-    let mut live_sources = None;
-    let proofs = if direct_berry {
+    let proofs = if berry_scope.is_some() {
         None
     } else {
         Some(routing.proofs(plan)?)
     };
-    #[cfg(all(test, target_os = "linux"))]
-    if direct_berry {
-        let exact = direct_berry_scope(plan, &m, &l)?;
-        let sources = PublicRegistry::default().fetch_berry_sources(&exact)?;
+    let live = if let Some((before, after, exact)) = &berry_scope {
+        let sources = PublicRegistry::default().fetch_berry_sources(exact)?;
         fs::write(cwd.join(&plan.target.manifest_path), &m)?;
         fs::write(cwd.join(&plan.target.lock_path), &l)?;
         // Populate actual baseline cache under immutable lock; scripts disabled.
@@ -1616,15 +1583,11 @@ fn resolve_with(
         {
             return Err("Direct Berry original frozen pair changed or install failed".into());
         }
-        live_baseline = Some(super::berry::BerryBundle::live_phase(
-            &sources,
-            &cwd,
-            &m,
-            &l,
-            &[("is-number", "6.0.0"), ("escape-string-regexp", "4.0.0")],
-        )?);
-        live_sources = Some(sources);
-    }
+        let baseline = super::berry::BerryBundle::live_phase(&sources, &cwd, &m, &l, before)?;
+        Some((sources, baseline, after))
+    } else {
+        None
+    };
     #[cfg(test)]
     if let ResolveRouting::SyntheticComposer { catalog } = routing {
         composer_fixture::configure_home(&job_path, catalog, true)?;
@@ -1665,20 +1628,12 @@ fn resolve_with(
     }
     let manifest = regular_bytes(&cwd.join(&plan.target.manifest_path))?;
     let lock = regular_bytes(&cwd.join(&plan.target.lock_path))?;
-    #[cfg(all(test, target_os = "linux"))]
-    let proofs = if direct_berry {
-        let updated = super::berry::BerryBundle::live_phase(
-            &live_sources.ok_or("Missing independent Berry sources")?,
-            &cwd,
-            &manifest,
-            &lock,
-            &[("is-number", "7.0.0"), ("escape-string-regexp", "4.0.0")],
-        )?;
-        let bundle = live_baseline
-            .ok_or("Missing original Berry live proof")?
-            .combine_live(updated)?;
-        // Verify full selected declaration and all locked source/cache bytes,
-        // before signing any candidate or executing trusted project scripts.
+    let proofs = if let Some((sources, baseline, after)) = live {
+        let updated =
+            super::berry::BerryBundle::live_phase(&sources, &cwd, &manifest, &lock, after)?;
+        let bundle = baseline.combine_live(updated)?;
+        // Verify signed selected declaration and all original/target source
+        // archive bytes before signing candidate or running trusted checks.
         bundle.prepare(&m, &l, &plan.changes)?;
         bundle.verify(&m, &l, &manifest, &lock, &plan.changes)?;
         Some(OwnedProofs::Berry(bundle))

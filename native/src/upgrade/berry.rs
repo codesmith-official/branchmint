@@ -227,15 +227,14 @@ impl BerryBundle {
         Ok(())
     }
 
-    /// Only the approved direct fixture can bind newly produced Yarn cache ZIPs
-    /// to independently acquired exact public source tarballs.
-    #[cfg(all(test, target_os = "linux"))]
+    /// Bind newly produced Yarn cache ZIPs to independently acquired exact
+    /// public source tarballs. Caller has validated the signed source scope.
     pub(super) fn live_phase(
         sources: &crate::registry::BerrySourceArchives,
         cwd: &Path,
         manifest: &[u8],
         lock: &[u8],
-        keys: &[(&str, &str)],
+        keys: &BTreeSet<(String, String)>,
     ) -> Result<Self> {
         let cache = cwd.join(".yarn/cache");
         if dunce::canonicalize(&cache)? != cache {
@@ -291,7 +290,6 @@ impl BerryBundle {
         b.verify_cache(cwd, manifest, lock)?;
         Ok(b)
     }
-    #[cfg(all(test, target_os = "linux"))]
     pub(super) fn combine_live(mut self, other: Self) -> Result<Self> {
         for (key, archive) in other.archives {
             let proof = other.metadata.get(&key).ok_or("Missing live Berry proof")?;
@@ -351,6 +349,39 @@ impl BerryBundle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn berry_actual_cache_guard_rejects_extra_and_modified_zip() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let catalog: crate::upgrade_pnpm::Catalog = serde_json::from_slice(
+            &fs::read(fixtures.join("runtime-node-2026-12-24/proofs.json")).unwrap(),
+        )
+        .unwrap();
+        let bundle = BerryBundle::captured(
+            &fixtures.join("archive-provenance-2026-12-24/berry"),
+            &catalog,
+        )
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dunce::canonicalize(dir.path()).unwrap();
+        let root = fixtures.join("runtime-node-2026-12-24/yarn-berry");
+        let m = fs::read(root.join("before-manifest.json")).unwrap();
+        let l = fs::read(root.join("before-yarn.lock")).unwrap();
+        bundle.stage(&cwd, &m, &l).unwrap();
+        let cache = cwd.join(".yarn/cache");
+        fs::write(cache.join("unapproved.zip"), b"foreign").unwrap();
+        assert!(bundle.verify_cache(&cwd, &m, &l).is_err());
+        fs::remove_file(cache.join("unapproved.zip")).unwrap();
+        let zip = fs::read_dir(&cache)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.extension().and_then(|e| e.to_str()) == Some("zip"))
+            .unwrap();
+        let mut bytes = fs::read(&zip).unwrap();
+        bytes[0] ^= 1;
+        fs::write(zip, bytes).unwrap();
+        assert!(bundle.verify_cache(&cwd, &m, &l).is_err());
+    }
     #[test]
     fn persisted_berry_archive_proof_roundtrip_and_tamper_rejected() {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");

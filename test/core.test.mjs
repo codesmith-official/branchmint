@@ -140,6 +140,22 @@ async function interruptedFixture(t){
  `;
  const crash=spawnSync(process.execPath,['--input-type=module','-e',script,config],{encoding:'utf8',timeout:30000});assert.equal(crash.status,91,crash.stderr);
  assert(fs.readFileSync(path.join(repo,'package.json')).equals(afterPkg));assert(fs.readFileSync(path.join(repo,'package-lock.json')).equals(beforeLock));
+ // The real child exited after the first durable replacement. PIDs can be
+ // reused immediately (especially on Windows CI); don't make file-integrity
+ // assertions depend on a scheduler race. Only this synthetic signed fixture
+ // exercises a provably live writer, then a separately verified unused PID.
+ const journalFile=path.join(runDir,'apply-journal','journal.json');
+ const {signature:journalSignature,...journal}=JSON.parse(fs.readFileSync(journalFile,'utf8'));
+ assert.equal(journal.writerPid,crash.pid);assert.equal(journalSignature,signature(store,journal));
+ const setFixtureWriter=writerPid=>{const body={...journal,writerPid};fs.writeFileSync(journalFile,JSON.stringify({...body,signature:signature(store,body)},null,2)+'\n')};
+ setFixtureWriter(process.pid);
+ assert.throws(()=>recoverRun(store,p,run,{worktree:repo,confirmation:'RECOVER '+run.id.slice(0,12)}),/Original update process is still running/);
+ assert(fs.readFileSync(path.join(repo,'package.json')).equals(afterPkg));assert(fs.readFileSync(path.join(repo,'package-lock.json')).equals(beforeLock));
+ let deadPid=null;
+ for(let pid=2147483647;pid>2147483647-64;pid--){
+  try{process.kill(pid,0)}catch(e){if(e.code==='ESRCH'){deadPid=pid;break}if(e.code!=='EPERM'&&e.code!=='EINVAL')throw e}
+ }
+ assert.notEqual(deadPid,null,'could not verify an unused synthetic writer PID');setFixtureWriter(deadPid);
  return {repo,tmp,store,p,run,beforePkg,beforeLock,afterPkg,afterLock,runDir};
 }
 test('interrupted child update can recover exact original bytes, only with human confirmation',async t=>{

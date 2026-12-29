@@ -41,6 +41,7 @@ const redundantWarnings=new Set([
  'Current working tree has changes. This scan reads the selected committed branch, not unsaved files.',
  'Scan incomplete: some packages were unresolved, unsupported or not checked; do not infer all are current.',
  'pnpm v9: resolved versions and public update comparison supported; applying upgrades remains disabled.',
+ 'Yarn/Bun updates are report-only; package manager commands are not executed.',
 ]);
 export function reportGate(report:Report|null){
  if(!report)return {fresh:false,canApprove:false,issues:[] as string[],warnings:[] as string[],working:false};
@@ -53,9 +54,8 @@ export function reportGate(report:Report|null){
  if(report.stale&&!report.historicalWorkingTree)issues.push('The saved report no longer reflects the selected branch. Recheck before approval.');
  if(!rootComplete&&rootExists)issues.push(isAlternateManager(r.ecosystem)?'Some root packages were not checked or could not be resolved. Review the read-only root table and saved exact-name permissions; unknown packages are not current.':'Some root packages were not checked or could not be resolved. Review the Unchecked filter and saved public-lookup permissions; unknown packages are not current.');
  if(!report.complete&&rootComplete)issues.push('Overall coverage is incomplete. Review the read-only groups and coverage notes.'+(rootExists&&r.ecosystem==='npm'?' This does not independently block eligible root npm packages.':''));
- if(r.ecosystem==='pnpm')issues.push('pnpm v9 reports compare versions only; automated upgrades are not supported.');
- else if(isAlternateManager(r.ecosystem))issues.push('Yarn and Bun root reports are manual and read-only. No approvals or automatic checks.');
- else if(r.ecosystem!=='npm')issues.push('There is no supported root npm approval scope. Other package managers and nested roots are report-only.');
+ if(r.ecosystem==='pnpm'||isAlternateManager(r.ecosystem))issues.push('The report table is read-only. Use the separate Manager upgrade workflow if the exact root, platform and runtime are eligible. No automatic upgrades.');
+ else if(r.ecosystem!=='npm')issues.push('This manager and nested roots remain report-only.');
  const fresh=!dirty&&!report.stale&&rootComplete;
  return {fresh,canApprove:fresh&&rootExists&&r.ecosystem==='npm',issues,warnings:[...new Set([...r.warnings.filter(w=>!redundantWarnings.has(w)),...(r.coverageWarnings||[])])],working};
 

@@ -266,14 +266,14 @@ impl Context {
         }
         if alternate.is_some() {
             warnings.push(
-                "Yarn/Bun updates are report-only; package manager commands are not executed."
+                "Yarn/Bun scan is read-only; this scan runs no package-manager commands. Check local portal readiness for eligible root selected upgrades."
                     .into(),
             );
         } else if pnpm_lock.is_some() {
-            warnings.push("pnpm v9: resolved versions and public update comparison supported; applying upgrades remains disabled.".into());
+            warnings.push("pnpm v9 reports compare versions; this scan does not apply changes. Check local portal readiness for eligible selected upgrades.".into());
         } else if ecosystem != "npm" {
             warnings.push(format!(
-                "Detected {ecosystem}; this alpha only prepares npm lockfile v2/v3 updates."
+                "Detected {ecosystem}; this lock format has no eligible native upgrade workflow."
             ));
         }
         if extra_lock && alternate.is_none() && pnpm_lock.is_none() {

@@ -66,3 +66,7 @@ test('alternate managers require separate exact-name authorization and cannot us
  const totals=reportTotals(r);
  assert.equal(totals.updates,3);assert.equal(totals.unchecked,2);assert.equal(totals.total,5);
 });
+
+ test('alternate manager reports point to separately approved local workflow without claiming direct chat approval',()=>{
+ for(const ecosystem of ['pnpm','yarn','bun']) { const r={workingTreeDirty:false,stale:false,complete:true,stored:{report:{mode:'committed',ecosystem,warnings:['Yarn/Bun updates are report-only; package manager commands are not executed.','pnpm v9: resolved versions and public update comparison supported; applying upgrades remains disabled.','Unrelated recorded warning'],summary:{unchecked:0}}}};const g=reportGate(r);assert.equal(g.canApprove,false);assert(g.issues.some(s=>s.includes('Manager upgrade workflow')&&s.includes('No automatic upgrades')));assert.deepEqual(g.warnings,['Unrelated recorded warning']); }
+ });

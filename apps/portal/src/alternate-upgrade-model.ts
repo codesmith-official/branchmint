@@ -11,10 +11,10 @@ export function upgradeEligibility(report:Report|null,branch:string,canMutate:bo
  if(!canMutate)return fail('Connect the authenticated local portal to prepare updates.');
  if(report.stale||report.workingTreeDirty||report.stored.report.scope.dirty||report.stored.report.scope.branch!==branch||!report.complete||report.stored.report.rootNode===false||report.stored.report.rootCoverageIncomplete||report.stored.report.summary.unchecked>0||report.stored.report.mode!=='committed'||report.stored.report.scope.checkedOut!==branch||!!report.stored.report.coverageWarnings?.length)return fail('Recheck the exact clean committed branch with complete coverage before preparing.');
  const linuxPnpm=manager==='pnpm'&&ready?.platform==='linux'&&ready.expectedVersion==='9.x';
- const windows=ready?.platform==='windows'&&ready.expectedVersion===config.version;
- if(!ready||ready.state!=='approval_available'||ready.enabled!==true||ready.adapter!==config.adapter||(!linuxPnpm&&!windows))return fail(ready?.reason||'This installed manager/platform has not been qualified for updates.');
+ const linuxExact=manager!=='pnpm'&&ready?.platform==='linux'&&ready.expectedVersion===config.version;
+ if(!ready||ready.state!=='approval_available'||ready.enabled!==true||ready.adapter!==config.adapter||(!linuxPnpm&&!linuxExact))return fail(ready?.reason||'This installed manager/platform has not been qualified for updates.');
  const scope=report.upgradeScope;
- const platform=linuxPnpm?'linux':'windows';
+ const platform='linux';
  const expectedVersion=linuxPnpm?scope?.expectedVersion:config.version;
  if(!scope||scope.eligible!==true||scope.adapter!==config.adapter||scope.platform!==platform||!expectedVersion||(linuxPnpm&&!/^9\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(expectedVersion))||scope.expectedVersion!==expectedVersion||scope.packageManager!==manager+'@'+expectedVersion||scope.manifestPath!==config.manifest||scope.lockPath!==config.lock||scope.lockKind!==config.lockKind||scope.projectId!==projectId||scope.root!=='.'||scope.scanId!==report.scanId||scope.branch!==branch||scope.commit!==report.stored.report.scope.commit)return fail(scope?.reason||'Exact committed manager pin, lockfile and root scope have not been qualified for this report. Recheck after a supported release.');
  const direct=report.stored.report.rows;

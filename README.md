@@ -23,6 +23,8 @@
   <a href="#connect-an-ai-assistant">AI integration</a>
 </p>
 
+> **Unreleased Alpha.9 source candidate.** The default public marketplace remains Alpha.8 until qualification, packaging and release promotion are complete.
+
 > **Alpha.8 prerelease (v0.1.0-alpha.8)** — [Install notes and verified release assets](https://github.com/codesmith-official/branchmint/releases/tag/v0.1.0-alpha.8). All four native platform builds, the combined marketplace, and seven live Linux npm framework upgrade scenarios plus the explicit local HTTPS registry workflow passed CI [#19 (attempt 2)](https://github.com/codesmith-official/branchmint/actions/runs/52430182073/attempts/2). Windows Claude Code installation and MCP connection passed in an isolated configuration. The release is unsigned; use a disposable test repository first. Actual office Linux/macOS Claude UI and real provider delivery remain separate checks.
 
 **Alpha.7 changes:** corrected Linux systemd WorkingDirectory syntax; the exact stopped legacy BranchMint service can be repaired with explicit Start or Enable, never by replacing a conflicting service. Mixed npm lockfiles now have local blocker details and a strictly independent public leaf draft workflow. Mixed-lock drafts are review-only and cannot be applied by BranchMint; fully public supported root npm upgrades retain the existing approval and validation path. See [mixed npm lockfiles](docs/SOURCE-ALPHA-GUIDE.md#mixed-or-unverified-npm-lockfiles).
@@ -294,8 +296,8 @@ Your host LLM interprets the wording; Rust validates the exact path and branch, 
 | npm | Root package.json and npm lockfile v2/v3; eligible direct public dependencies, devDependencies and optionalDependencies with verified provenance may be approved. Overrides, peers, unsupported or ambiguous specs remain report-only. |
 | pnpm | Root lockfile v9 reports; Linux x64 candidate supports approval-bound exact selected upgrades with an installed local pnpm v9 and exact committed packageManager pin. Windows/macOS and other lock versions remain report-only. |
 | Composer | Tracked PHP/Composer manifests and locks report separately; no production upgrade execution. |
-| Yarn | Classic v1 and supported Berry metadata 4/6/8/10 reports; upgrade execution remains qualification-pending. |
-| Bun | Supported text lock v1/v2 reports; upgrade execution remains qualification-pending; binary locks unsupported. |
+| Yarn | Classic v1 and supported Berry metadata 4/6/8/10 reports; Linux x64 candidate enables exact root Yarn Classic 1.22.22 selected upgrades only. Berry and other platforms remain report-only. |
+| Bun | Supported text lock v1/v2 reports; Linux x64 candidate enables exact root Bun 1.5.0 text v2 selected upgrades only. Other platforms/lock kinds remain report-only; binary locks unsupported. |
 | NuGet | Tracked supported project lock snapshots, listed stable public catalog reporting; no production upgrade execution or proven source/compatibility from lock alone. |
 | Mixed roots | Separate report groups and exact-name permissions per ecosystem; nested Node and additional managers are report-only. |
 | Security advisory feeds | Not implemented; engine dependencies audited separately. |
@@ -389,6 +391,6 @@ Yarn Classic v1 and supported Berry metadata 4/6/8/10 locks, Bun text lockfile v
 
 Alpha.8 adds explicit, review-bound native npm version discovery and selected exact-version updates using supported local HTTPS registry/token configuration. It does not perform scheduled private lookups or automatically apply changes. See [Local npm registry workflow and limits](docs/LOCAL-NPM-REGISTRY.md) for setup, credential handling, exact diff, trusted checks and recovery. Additional package managers remain report-only in the production plugin.
 
-## Development qualification (not released)
+## Alpha.9 development qualification (not released)
 
-This unreleased candidate enables only Linux x64 root pnpm v9 after direct public registry qualification on pnpm 9.15.9. Windows/macOS pnpm, Yarn, Bun, Composer and NuGet remain report-only. Review an exact installed local runtime and bundle, exact packageManager pin and fresh clean root report; selected packages use native pnpm update, with independent source/lock verification, frozen baseline/candidate checks, explicit apply approval and durable recovery. A runtime identity hash is not publisher certification. Private/custom registries, workspaces and unsupported locks are not enabled in this lane. Exact direct requalification and release acceptance are required before publication.
+This unreleased candidate enables Linux x64 root pnpm v9 (direct qualification tested 9.15.9), Yarn Classic 1.22.22 and Bun 1.5.0 text lock v2 after exact direct public registry qualification. Windows/macOS alternate managers, Yarn Berry, Composer and NuGet remain report-only. Review an exact installed local runtime and bundle, exact packageManager pin and fresh clean root report; selected packages use native pnpm update, Yarn Classic upgrade or Bun update, with independent source/lock verification, frozen baseline/candidate checks, explicit apply approval and durable recovery. A runtime identity hash is not publisher certification. Private/custom registries, workspaces and unsupported locks are not enabled in this lane. Exact direct requalification and release acceptance are required before publication. Berry remains report-only while its generalized direct archive/cache route is tested; this is not user-facing upgrade availability.

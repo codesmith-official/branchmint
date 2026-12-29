@@ -24,7 +24,7 @@ export {LocalScheduler,parseScanInterval} from './local-scheduler.mjs';
 export {renderChannelPreview} from './notification-preview.mjs';
 export {LIMIT,canonical,hash,idFor,json,readSmall,assertRealDirectory,Store,signature} from './artifact-store.mjs';
 export {validateArtifact,validateSelections,scanPage} from './contracts.mjs';
-export const VERSION='0.1.0-alpha.8';
+export const VERSION='0.1.0-alpha.9';
 export const DIRECT=['dependencies','devDependencies','optionalDependencies','peerDependencies'];
 export const own=(o,k)=>o!=null&&Object.hasOwn(o,k)?o[k]:undefined;
 export const fail=(message)=>{throw new Error(message)};
@@ -79,7 +79,7 @@ function manifestContext(scope,workingTree=false){
  if(lock&&![2,3].includes(lock.lockfileVersion))warnings.push('Only npm lockfile v2/v3 supported for preparing changes.');
  if(manifest.workspaces)warnings.push('Monorepo/workspaces: root scan only; preparing upgrades disabled.');
  if(npmrc)warnings.push('Project .npmrc detected; public network lookup and prepare are disabled to protect registry configuration.');
- if(ecosystem!=='npm')warnings.push('Detected '+ecosystem+'; this alpha only prepares npm lockfile v2/v3 updates.');
+ if(ecosystem!=='npm')warnings.push('Detected '+ecosystem+'; the JavaScript reference prepares npm lockfile v2/v3 only. Check the native local portal for eligible manager upgrades.');
  if(shrinkwrap||yarn||pnpm||bun)warnings.push('Conflicting/unsupported package manager lock detected; prepare disabled.');
  if(scope.dirty&&!workingTree)warnings.push('Current working tree has changes. This scan reads the selected committed branch, not unsaved files.');
  if(workingTree)warnings.push('Working-tree scan: read-only, no approval/prepare until changes are committed.');

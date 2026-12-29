@@ -1,5 +1,7 @@
 # Verification
 
+> Historical verification ledger. Capability statements below record the tested release at each milestone. See the current README and user guide for the unreleased Alpha.9 candidate scope and public Alpha.8 default.
+
 Linux cloud environment: Node 24.24.0, npm 11.21.3, Git 2.56.1.
 - 7 deterministic tests passed: branch vs dirty main, working tree, partial lookup, stale/tampered approval, unsupported rows, CLI non-TTY refusal, MCP SDK stdio client.
 - 1 real integration test passed: actual public npm metadata, lock resolution of is-number 6.0.0 to 7.0.0; unapproved is-buffer stayed 2.0.5. Baseline and updated npm ci with scripts disabled plus existing test passed. Apply changed only package.json and package-lock.json in clean feature worktree. Zero source edits; dirty main unchanged, no commit or push.

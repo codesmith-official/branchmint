@@ -957,12 +957,10 @@ pub struct BerryArchive<'a> {
 }
 pub type BerryArchives<'a> = BTreeMap<(String, String), BerryArchive<'a>>;
 
-fn verify_berry_root(
+fn berry_root_scope(
     manifest: &Value,
     lock: &Lock,
     records: &Records,
-    proofs: &PublicProofs,
-    archives: &BerryArchives<'_>,
 ) -> Result<BTreeSet<(String, String)>> {
     if lock.kind != "yarn-berry"
         || manifest.get("packageManager").and_then(Value::as_str) != Some("yarn@4.19.0")
@@ -1044,6 +1042,37 @@ fn verify_berry_root(
                 "Unsupported unapproved Berry transitive, aliased or conditional lock entry".into(),
             );
         }
+        let checksum = value
+            .get("checksum")
+            .and_then(Value::as_str)
+            .and_then(|s| s.strip_prefix("10c0/"))
+            .ok_or("Exact Berry cache checksum required")?;
+        if checksum.len() != 128
+            || !checksum
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
+            return Err("Invalid exact Berry cache checksum".into());
+        }
+    }
+    if actual != wanted {
+        return Err("Berry lock does not close over exactly approved direct packages".into());
+    }
+    Ok(actual)
+}
+fn verify_berry_root(
+    manifest: &Value,
+    lock: &Lock,
+    records: &Records,
+    proofs: &PublicProofs,
+    archives: &BerryArchives<'_>,
+) -> Result<BTreeSet<(String, String)>> {
+    let actual = berry_root_scope(manifest, lock, records)?;
+    for (key, (version, value)) in records {
+        let Some(version) = version else {
+            continue;
+        };
+        let (name, _) = descriptor(key, true)?;
         let k = (name.to_owned(), version.clone());
         let proof = proofs
             .get(&k)
@@ -1076,10 +1105,46 @@ fn verify_berry_root(
             bytes.cache_zip,
         )?;
     }
-    if actual != wanted {
-        return Err("Berry lock does not close over exactly approved direct packages".into());
-    }
     Ok(actual)
+}
+/// Source scope for a direct native resolver. This validates the same exact
+/// root/lock structure as archive verification before any registry or process
+/// invocation, without pretending that structural evidence authenticates bytes.
+type BerryResolverKeys = BTreeSet<(String, String)>;
+type BerryResolverScope = (BerryResolverKeys, BerryResolverKeys);
+pub(crate) fn berry_resolver_scope(
+    m: &[u8],
+    l: &[u8],
+    changes: &[Change],
+) -> Result<BerryResolverScope> {
+    let (manifest, lock, records) = parse_pair(m, l, Manager::Yarn)?;
+    let before = berry_root_scope(&manifest, &lock, &records)?;
+    if manifest.get("dependenciesMeta").is_some() {
+        return Err("Berry dependency configuration is unsupported".into());
+    }
+    if before.iter().any(|(name, _)| name.starts_with('@')) {
+        return Err("Scoped Berry package cache names remain unsupported".into());
+    }
+    let selected = selected_manifest(&manifest, &lock, changes)?;
+    let mut after = BTreeSet::new();
+    for cat in ["dependencies", "devDependencies"] {
+        if let Some(deps) = selected.get(cat).and_then(Value::as_object) {
+            for (name, declared) in deps {
+                let version = declared.as_str().ok_or("Exact Berry target required")?;
+                if name.starts_with('@')
+                    || !npm::package_name(name)
+                    || !npm::stable(version).is_some_and(|v| v.to_string() == version)
+                    || !after.insert((name.clone(), version.to_owned()))
+                {
+                    return Err("Exact unscoped stable Berry target required".into());
+                }
+            }
+        }
+    }
+    if after.len() != before.len() {
+        return Err("Berry selected direct set changed".into());
+    }
+    Ok((before, after))
 }
 pub(crate) fn verify_berry_archive_root(
     m: &[u8],
@@ -1220,6 +1285,72 @@ pub(crate) mod tests {
             )
         })
         .collect()
+    }
+
+    #[test]
+    fn berry_direct_scope_checked_before_runtime_and_network() {
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/runtime-node-2026-12-24/yarn-berry");
+        let m = std::fs::read(fixture.join("before-manifest.json")).unwrap();
+        let l = std::fs::read(fixture.join("before-yarn.lock")).unwrap();
+        let c = Change {
+            id: "dependencies:is-number".into(),
+            category: "dependencies".into(),
+            name: "is-number".into(),
+            from: "6.0.0".into(),
+            declared: "6.0.0".into(),
+            target: "7.0.0".into(),
+            update_type: "major".into(),
+        };
+        let (before, after) = berry_resolver_scope(&m, &l, std::slice::from_ref(&c)).unwrap();
+        assert_eq!(
+            before,
+            [
+                ("is-number".into(), "6.0.0".into()),
+                ("escape-string-regexp".into(), "4.0.0".into())
+            ]
+            .into_iter()
+            .collect::<BTreeSet<_>>()
+        );
+        assert_eq!(
+            after,
+            [
+                ("is-number".into(), "7.0.0".into()),
+                ("escape-string-regexp".into(), "4.0.0".into())
+            ]
+            .into_iter()
+            .collect::<BTreeSet<_>>()
+        );
+        let mut wrong = c.clone();
+        wrong.target = "6.0.0".into();
+        assert!(berry_resolver_scope(&m, &l, &[wrong]).is_err());
+        let mstr = String::from_utf8(m.clone()).unwrap();
+        let lstr = String::from_utf8(l.clone()).unwrap();
+        let scoped = mstr.replace("is-number", "@fixture/is-number");
+        let scoped_l = lstr.replace("is-number", "@fixture/is-number");
+        let mut sc = c.clone();
+        sc.name = "@fixture/is-number".into();
+        sc.id = "dependencies:@fixture/is-number".into();
+        assert!(berry_resolver_scope(scoped.as_bytes(), scoped_l.as_bytes(), &[sc]).is_err());
+        let range = mstr.replace("\"6.0.0\"", "\"^6.0.0\"");
+        assert!(berry_resolver_scope(range.as_bytes(), &l, std::slice::from_ref(&c)).is_err());
+        let extra = lstr.replace(
+            "  languageName: node",
+            "  dependencies:\n    is-number: \"npm:6.0.0\"\n  languageName: node",
+        );
+        assert!(berry_resolver_scope(&m, extra.as_bytes(), std::slice::from_ref(&c)).is_err());
+        let checksum = lstr.replace("checksum: 10c0/", "checksum: 99c9/");
+        assert!(berry_resolver_scope(&m, checksum.as_bytes(), std::slice::from_ref(&c)).is_err());
+        let mut workspace: Value = serde_json::from_slice(&m).unwrap();
+        workspace["workspaces"] = json!(["packages/*"]);
+        assert!(
+            berry_resolver_scope(
+                &serde_json::to_vec(&workspace).unwrap(),
+                &l,
+                std::slice::from_ref(&c)
+            )
+            .is_err()
+        );
     }
     #[test]
     fn classic_verification_and_complete_delta() {

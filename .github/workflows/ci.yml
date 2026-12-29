@@ -204,7 +204,7 @@ jobs:
           BRANCHMINT_FIXTURE_CHECK_VERSIONS: '1'
         run: node native/local-npm-portal-smoke.mjs
       - name: Qualify direct local pnpm v9 portal workflow (synthetic public project only)
-        if: github.event_name == 'workflow_dispatch' && inputs.live_fixture && !inputs.native_qualification_no_upload && !inputs.pilot_package && !inputs.universal_package && !inputs.attest_public_universal && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha9-candidate' && runner.os == 'Linux' && runner.arch == 'X64'
+        if: github.event_name == 'workflow_dispatch' && inputs.live_fixture && !inputs.native_qualification_no_upload && !inputs.pilot_package && !inputs.attest_public_universal && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha9-candidate' && runner.os == 'Linux' && runner.arch == 'X64'
         env:
           BRANCHMINT_APPROVED_DIRECT_LINUX_PORTAL_TEST: '1'
         run: |
@@ -238,7 +238,7 @@ jobs:
       # Keep this in the existing integration job, after the direct pnpm fixture.
       # Tests must use the new direct native resolver route, not SyntheticCloud routing.
       - name: Qualify direct local Yarn Classic and Bun portal workflows (synthetic public projects only)
-        if: github.event_name == 'workflow_dispatch' && inputs.live_fixture && !inputs.native_qualification_no_upload && !inputs.pilot_package && !inputs.universal_package && !inputs.attest_public_universal && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha9-candidate' && runner.os == 'Linux' && runner.arch == 'X64'
+        if: github.event_name == 'workflow_dispatch' && inputs.live_fixture && !inputs.native_qualification_no_upload && !inputs.pilot_package && !inputs.attest_public_universal && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha9-candidate' && runner.os == 'Linux' && runner.arch == 'X64'
         env:
           BRANCHMINT_APPROVED_DIRECT_LINUX_PORTAL_TEST: '1'
         run: |
@@ -332,15 +332,18 @@ jobs:
             test "$(env -i PATH="$PATH" HOME="$fixture_home" "$RUNNER_TEMP/bm-qualified-yarn-bun/bin/bun" --version)" = '1.5.0'
           )
           for manager in yarn_classic bun; do
-            test_name="upgrade::portal_flow::tests::actual_linux_${manager}_direct_local_portal_exact_selected_flow"
-            # An absent/renamed test must fail; Cargo considers zero tests a successful exit.
-            log="$RUNNER_TEMP/bm-qualified-yarn-bun/$manager.log"
-            cargo test --locked --manifest-path native/Cargo.toml --lib "$test_name" -- --ignored --exact --nocapture | tee "$log"
-            grep -F 'running 1 test' "$log"
-            grep -F 'test result: ok. 1 passed;' "$log"
+            for test_name in "upgrade::portal_flow::tests::actual_linux_${manager}_direct_local_portal_exact_selected_flow" "portal::tests::direct_linux_${manager}_production_actions"; do
+              # An absent/renamed test must fail; Cargo considers zero tests a successful exit.
+              log="$RUNNER_TEMP/bm-qualified-yarn-bun/${test_name##*::}.log"
+              cargo test --locked --manifest-path native/Cargo.toml --lib "$test_name" -- --ignored --exact --nocapture | tee "$log"
+              grep -F 'running 1 test' "$log"
+              grep -F 'test result: ok. 1 passed;' "$log"
+            done
           done
+          grep -F 'DIRECT_LINUX_YARN_CLASSIC_PRODUCTION_ACTIONS_OK' "$RUNNER_TEMP/bm-qualified-yarn-bun/direct_linux_yarn_classic_production_actions.log"
+          grep -F 'DIRECT_LINUX_BUN_PRODUCTION_ACTIONS_OK' "$RUNNER_TEMP/bm-qualified-yarn-bun/direct_linux_bun_production_actions.log"
       - name: Qualify direct local Yarn Berry archive-bound portal workflow (public synthetic project only)
-        if: github.event_name == 'workflow_dispatch' && inputs.live_fixture && !inputs.native_qualification_no_upload && !inputs.pilot_package && !inputs.universal_package && !inputs.attest_public_universal && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha9-candidate' && runner.os == 'Linux' && runner.arch == 'X64'
+        if: github.event_name == 'workflow_dispatch' && inputs.live_fixture && !inputs.native_qualification_no_upload && !inputs.pilot_package && !inputs.attest_public_universal && github.repository == 'codesmith-official/branchmint' && github.repository_id == '1509762258' && github.event.repository.private == false && github.ref == 'refs/heads/release/alpha9-candidate' && runner.os == 'Linux' && runner.arch == 'X64'
         env:
           BRANCHMINT_APPROVED_DIRECT_LINUX_PORTAL_TEST: '1'
         run: |

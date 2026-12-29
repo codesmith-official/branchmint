@@ -24,10 +24,10 @@ pub mod transaction;
 /// flag. Actual manager fixtures and production UI acceptance must precede it.
 pub(crate) fn adapter_enabled(adapter: Adapter) -> bool {
     match adapter {
-        Adapter::PnpmV9 => cfg!(all(target_os = "linux", target_arch = "x86_64")),
-        Adapter::ComposerRoot | Adapter::YarnClassic | Adapter::YarnBerry | Adapter::BunText => {
-            false
+        Adapter::PnpmV9 | Adapter::YarnClassic | Adapter::BunText => {
+            cfg!(all(target_os = "linux", target_arch = "x86_64"))
         }
+        Adapter::ComposerRoot | Adapter::YarnBerry => false,
     }
 }
 pub(crate) fn portal_adapter_enabled(adapter: Adapter) -> bool {
@@ -35,15 +35,16 @@ pub(crate) fn portal_adapter_enabled(adapter: Adapter) -> bool {
 }
 pub(crate) fn readiness() -> serde_json::Value {
     use serde_json::json;
-    let (pnpm_platform, pnpm_version) = if cfg!(target_os = "linux") {
-        ("linux", "9.x")
+    let platform = std::env::consts::OS;
+    let pnpm_version = if cfg!(target_os = "linux") {
+        "9.x"
     } else {
-        ("windows", "9.15.9")
+        "9.15.9"
     };
     json!({"npm":{"state":"approval_available","reason":"Supported root npm lockfiles only; fresh clean report and explicit validation required."},
-        "pnpm":{"state":if portal_adapter_enabled(Adapter::PnpmV9) {"approval_available"} else {"qualification_pending"},"adapter":"pnpmV9","platform":pnpm_platform,"expectedVersion":pnpm_version,"enabled":portal_adapter_enabled(Adapter::PnpmV9),"reason":"Linux x64 root pnpm v9 requires an exact committed version pin, a reviewed local runtime and bundle, a complete fresh report, explicit trusted checks and signed application. Other platforms remain report-only."},
-        "yarn":{"state":if portal_adapter_enabled(Adapter::YarnClassic) {"approval_available"} else {"qualification_pending"},"adapter":"yarnClassic","platform":"windows","expectedVersion":"1.22.22","enabled":portal_adapter_enabled(Adapter::YarnClassic),"reason":"Exact pinned Windows Yarn Classic path requires signed host acceptance; Berry remains report-only."},
-        "bun":{"state":if portal_adapter_enabled(Adapter::BunText) {"approval_available"} else {"qualification_pending"},"adapter":"bunText","platform":"windows","expectedVersion":"1.5.0","enabled":portal_adapter_enabled(Adapter::BunText),"reason":"Exact pinned Windows Bun path requires signed host and end-user acceptance."},
+        "pnpm":{"state":if portal_adapter_enabled(Adapter::PnpmV9) {"approval_available"} else {"qualification_pending"},"adapter":"pnpmV9","platform":platform,"expectedVersion":pnpm_version,"enabled":portal_adapter_enabled(Adapter::PnpmV9),"reason":"Linux x64 root pnpm v9 requires an exact committed version pin, a reviewed local runtime and bundle, a complete fresh report, explicit trusted checks and signed application. Other platforms remain report-only."},
+        "yarn":{"state":if portal_adapter_enabled(Adapter::YarnClassic) {"approval_available"} else {"qualification_pending"},"adapter":"yarnClassic","platform":platform,"expectedVersion":"1.22.22","enabled":portal_adapter_enabled(Adapter::YarnClassic),"reason":"Linux x64 root Yarn Classic 1.22.22 requires exact committed pin, reviewed local runtime and bundle, complete report, explicit trusted checks and signed apply. Berry and other platforms remain report-only."},
+        "bun":{"state":if portal_adapter_enabled(Adapter::BunText) {"approval_available"} else {"qualification_pending"},"adapter":"bunText","platform":platform,"expectedVersion":"1.5.0","enabled":portal_adapter_enabled(Adapter::BunText),"reason":"Linux x64 root Bun 1.5.0 text lock v2 requires exact committed pin, reviewed local executable, complete report, explicit trusted checks and signed apply. Other platforms and lock kinds remain report-only."},
         "composer":{"state":"report_only","reason":"Linux public PSR archive and frozen install fixture passed; production source retrieval and host approval qualification pending."},
         "nuget":{"state":"report_only","reason":"Synthetic restore passed; repository package signature/revocation proof remains unverified."}})
 }

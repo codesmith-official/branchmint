@@ -1,4 +1,4 @@
-//! Local authenticated portal orchestration. Linux x64 root pnpm v9 only is production-qualified.
+//! Local authenticated portal orchestration. Linux x64 qualified root pnpm v9, Yarn Classic and Bun selected updates.
 //! No MCP/CLI routes call these functions. A consumed request is never retried.
 use super::{Adapter, intent, runner, transaction};
 use crate::{
@@ -60,9 +60,7 @@ impl Policy {
         known
             && match self {
                 Self::Production => {
-                    (cfg!(target_os = "linux")
-                        && adapter == Adapter::PnpmV9
-                        && super::adapter_enabled(adapter))
+                    (cfg!(target_os = "linux") && super::adapter_enabled(adapter))
                         || (cfg!(target_os = "windows")
                             && WINDOWS_FIXED_DRIVE_PROOF_AVAILABLE
                             && super::adapter_enabled(adapter)
@@ -82,7 +80,7 @@ impl Policy {
     fn runtime(self, identity: &runner::RuntimeIdentity) -> Result<()> {
         let linux_local = cfg!(target_os = "linux")
             && matches!(self, Self::Production)
-            && identity.adapter == Adapter::PnpmV9;
+            && self.allowed(identity.adapter);
         #[cfg(all(test, target_os = "linux"))]
         let linux_local = linux_local || matches!(self, Self::LinuxCandidate);
         if linux_local {
@@ -163,7 +161,7 @@ pub(crate) fn report_scope(
         _ => return None,
     };
     let linux_pnpm = cfg!(target_os = "linux") && adapter == Adapter::PnpmV9;
-    let platform = if linux_pnpm { "linux" } else { "windows" };
+    let platform = std::env::consts::OS;
     let target = super::Target::for_adapter(adapter);
     let mut value = json!({"eligible":false,"adapter":adapter,"platform":platform,"expectedVersion":version,
         "packageManager":null,"lockKind":null,"manifestPath":target.manifest_path,"lockPath":target.lock_path,
@@ -801,7 +799,7 @@ pub(super) fn capabilities(
 mod tests {
     use super::*;
     #[test]
-    fn gate_is_linux_pnpm_only_and_unknown_versions_never_qualified() {
+    fn gate_is_linux_x64_qualified_node_only_and_unknown_versions_never_qualified() {
         for adapter in [
             Adapter::PnpmV9,
             Adapter::YarnClassic,
@@ -812,7 +810,10 @@ mod tests {
             assert_eq!(
                 Policy::Production.allowed(adapter),
                 cfg!(all(target_os = "linux", target_arch = "x86_64"))
-                    && adapter == Adapter::PnpmV9
+                    && matches!(
+                        adapter,
+                        Adapter::PnpmV9 | Adapter::YarnClassic | Adapter::BunText
+                    )
             );
         }
         assert!(Policy::Fixture.allowed(Adapter::PnpmV9));
@@ -884,8 +885,14 @@ mod tests {
         assert!(Policy::LinuxCandidate.runtime(&id).is_ok());
         id.expected_version = "1.5.1".into();
         assert!(Policy::LinuxCandidate.runtime(&id).is_err());
-        assert!(!Policy::Production.allowed(Adapter::YarnClassic));
-        assert!(!Policy::Production.allowed(Adapter::BunText));
+        assert_eq!(
+            Policy::Production.allowed(Adapter::YarnClassic),
+            cfg!(target_arch = "x86_64")
+        );
+        assert_eq!(
+            Policy::Production.allowed(Adapter::BunText),
+            cfg!(target_arch = "x86_64")
+        );
     }
     #[test]
     fn named_intent_index_is_single_use_and_durable() {
@@ -1129,7 +1136,7 @@ mod tests {
             &[(Adapter::YarnClassic, "yarn-classic", "yarn.lock")],
             runner::resolve_installed,
             false,
-            Policy::LinuxCandidate,
+            Policy::Production,
         );
     }
     #[test]
@@ -1144,7 +1151,7 @@ mod tests {
             &[(Adapter::BunText, "bun", "bun.lock")],
             runner::resolve_installed,
             false,
-            Policy::LinuxCandidate,
+            Policy::Production,
         );
     }
 
@@ -1159,7 +1166,7 @@ mod tests {
         assert!(!Policy::Production.allowed(Adapter::YarnBerry));
         actual_local_portal_exact_selected_flow(
             &[(Adapter::YarnBerry, "yarn-berry", "yarn.lock")],
-            runner::resolve_direct_berry_portal_fixture,
+            runner::resolve_installed,
             false,
             Policy::LinuxCandidate,
         );

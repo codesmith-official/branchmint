@@ -1336,6 +1336,34 @@ mod tests {
     #[ignore = "explicit owner-approved direct public Linux pnpm production action qualification"]
     #[cfg(target_os = "linux")]
     fn direct_linux_pnpm_production_actions() {
+        direct_linux_node_production_actions(
+            crate::upgrade::Adapter::PnpmV9,
+            "pnpm9",
+            "pnpm-lock.yaml",
+        );
+    }
+    #[test]
+    #[ignore = "explicit owner-approved direct public Linux Yarn Classic production action qualification"]
+    #[cfg(target_os = "linux")]
+    fn direct_linux_yarn_classic_production_actions() {
+        direct_linux_node_production_actions(
+            crate::upgrade::Adapter::YarnClassic,
+            "yarn-classic",
+            "yarn.lock",
+        );
+    }
+    #[test]
+    #[ignore = "explicit owner-approved direct public Linux Bun production action qualification"]
+    #[cfg(target_os = "linux")]
+    fn direct_linux_bun_production_actions() {
+        direct_linux_node_production_actions(crate::upgrade::Adapter::BunText, "bun", "bun.lock");
+    }
+    #[cfg(target_os = "linux")]
+    fn direct_linux_node_production_actions(
+        adapter: crate::upgrade::Adapter,
+        fixture: &str,
+        lock_name: &str,
+    ) {
         assert_eq!(
             std::env::var("BRANCHMINT_APPROVED_DIRECT_LINUX_PORTAL_TEST").as_deref(),
             Ok("1")
@@ -1346,22 +1374,23 @@ mod tests {
         let repo = tmp.path().join("repo");
         fs::create_dir(&repo).unwrap();
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/runtime-node-2026-12-24/pnpm9");
+            .join("tests/fixtures/runtime-node-2026-12-24")
+            .join(fixture);
         let manifest = fs::read(fixtures.join("before-manifest.json")).unwrap();
-        let lock = fs::read(fixtures.join("before-pnpm-lock.yaml")).unwrap();
+        let lock = fs::read(fixtures.join(format!("before-{lock_name}"))).unwrap();
         fs::write(repo.join("package.json"), &manifest).unwrap();
-        fs::write(repo.join("pnpm-lock.yaml"), &lock).unwrap();
+        fs::write(repo.join(lock_name), &lock).unwrap();
         for args in [
             &["init", "-b", "main"][..],
             &["config", "user.name", "Synthetic"],
             &["config", "user.email", "fixture@example.invalid"],
-            &["add", "package.json", "pnpm-lock.yaml"],
+            &["add", "package.json", lock_name],
             &["commit", "-m", "approved exact public fixture"],
         ] {
             repository::git(&repo, args).unwrap();
         }
         let store = Store::new(&tmp.path().join("state")).unwrap();
-        let profile: project::Input = serde_json::from_value(json!({"id":"synthetic","name":"Synthetic","repo":repo,"defaultBranch":"main","branches":["main"],"publicNpm":true,"allowedScopes":["is-number","escape-string-regexp"]})).unwrap();
+        let profile: project::Input = serde_json::from_value(json!({"id":"synthetic","name":"Synthetic","repo":repo,"defaultBranch":"main","branches":["main"],"publicNpm":adapter==Adapter::PnpmV9,"allowedScopes":if adapter==Adapter::PnpmV9{vec!["is-number","escape-string-regexp"]}else{vec![]},"publicYarnPackages":if adapter==Adapter::YarnClassic{vec!["is-number","escape-string-regexp"]}else{vec![]},"publicBunPackages":if adapter==Adapter::BunText{vec!["is-number","escape-string-regexp"]}else{vec![]}})).unwrap();
         project::save(&store, profile, false, "REGISTER PROJECT synthetic").unwrap();
         let (scan_id, report) = project::scan_project(&store, "synthetic", Some("main")).unwrap();
         assert!(
@@ -1370,7 +1399,7 @@ mod tests {
                 == true
         );
         let call = |request: Value| perform(&store, serde_json::from_value(request).unwrap());
-        let draft = json!({"action":"upgrade_draft","project_id":"synthetic","branch":"main","scan_id":scan_id,"adapter":Adapter::PnpmV9,"selections":[{"id":"dependencies:is-number","target":"7.0.0"}]});
+        let draft = json!({"action":"upgrade_draft","project_id":"synthetic","branch":"main","scan_id":scan_id,"adapter":adapter,"selections":[{"id":"dependencies:is-number","target":"7.0.0"}]});
         let intent = call(draft.clone()).unwrap();
         assert!(call(draft).is_err());
         let id = intent["intentId"].as_str().unwrap();
@@ -1385,7 +1414,7 @@ mod tests {
         let approved=call(json!({"action":"upgrade_candidate_approve","project_id":"synthetic","branch":"main","candidate_id":cid,"confirmation":format!("APPROVE CANDIDATE {}",&validation[..12])})).unwrap();
         let receipt = approved["receiptId"].as_str().unwrap();
         assert_eq!(fs::read(repo.join("package.json")).unwrap(), manifest);
-        assert_eq!(fs::read(repo.join("pnpm-lock.yaml")).unwrap(), lock);
+        assert_eq!(fs::read(repo.join(lock_name)).unwrap(), lock);
         let apply = json!({"action":"upgrade_apply","project_id":"synthetic","branch":"main","candidate_id":cid,"receipt_id":receipt,"confirmation":format!("APPLY CANDIDATE {}",&receipt[..12])});
         assert_eq!(call(apply.clone()).unwrap()["status"], "applied_local");
         assert!(call(apply).is_err());
@@ -1398,11 +1427,19 @@ mod tests {
             .unwrap()
         );
         assert_eq!(
-            fs::read(repo.join("pnpm-lock.yaml")).unwrap(),
-            fs::read(fixtures.join("after-pnpm-lock.yaml")).unwrap()
+            fs::read(repo.join(lock_name)).unwrap(),
+            fs::read(fixtures.join(format!("after-{lock_name}"))).unwrap()
         );
         assert_eq!(call(json!({"action":"upgrade_operation_status","project_id":"synthetic","branch":"main"})).unwrap()["status"],"terminal");
-        println!("DIRECT_LINUX_PNPM_PRODUCTION_ACTIONS_OK");
+        println!(
+            "DIRECT_LINUX_{}_PRODUCTION_ACTIONS_OK",
+            match adapter {
+                Adapter::PnpmV9 => "PNPM",
+                Adapter::YarnClassic => "YARN_CLASSIC",
+                Adapter::BunText => "BUN",
+                _ => unreachable!(),
+            }
+        );
     }
     #[test]
     fn alternate_portal_contract_platform_scoped() {
@@ -1410,11 +1447,13 @@ mod tests {
         let store = Store::new(&d.path().join("state")).unwrap();
         let readiness = perform(&store, Action::UpgradeReadiness).unwrap();
         assert_eq!(readiness["npm"]["state"], "approval_available");
-        assert_eq!(
-            readiness["pnpm"]["state"] == "approval_available",
-            cfg!(all(target_os = "linux", target_arch = "x86_64"))
-        );
-        for name in ["yarn", "bun", "composer", "nuget"] {
+        for name in ["pnpm", "yarn", "bun"] {
+            assert_eq!(
+                readiness[name]["state"] == "approval_available",
+                cfg!(all(target_os = "linux", target_arch = "x86_64"))
+            );
+        }
+        for name in ["composer", "nuget"] {
             assert_ne!(readiness[name]["state"], "approval_available");
         }
         for adapter in [
@@ -1436,7 +1475,12 @@ mod tests {
             )
             .unwrap_err();
             if cfg!(all(target_os = "linux", target_arch = "x86_64"))
-                && adapter == crate::upgrade::Adapter::PnpmV9
+                && matches!(
+                    adapter,
+                    crate::upgrade::Adapter::PnpmV9
+                        | crate::upgrade::Adapter::YarnClassic
+                        | crate::upgrade::Adapter::BunText
+                )
             {
                 assert!(!e.to_string().contains("until runtime qualification passes"));
             } else {

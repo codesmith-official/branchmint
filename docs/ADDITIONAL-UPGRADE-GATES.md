@@ -1,5 +1,7 @@
 # Additional dependency-manager upgrade gates (private development)
 
+> Historical design/qualification contract. The unreleased Alpha.9 candidate adds only independently qualified Linux x64 root pnpm v9, Yarn Classic 1.22.22 and Bun 1.5.0 text v2; all other manager/platform gates remain closed pending evidence.
+
 Current public alpha and this private source still permit application only through
 the established root npm v2/v3 path. Additional reports **do not** grant
 permission to resolve, execute, or write dependency changes. This is not a
